@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { api } from "../../api/client";
+import { api, ApiError } from "../../api/client";
 
 // Phone notifications through Web Push. The service worker (/sw.js, from sw/sw.ts) shows them;
 // the backend sends them (backend/app/notifications/push.py).
@@ -58,10 +58,17 @@ export function usePush() {
     if (!key) return;
     const permission = await Notification.requestPermission();
     if (permission !== "granted") return setState(permission === "denied" ? "blocked" : "off");
-    const reg = await navigator.serviceWorker.register("/sw.js");
-    await navigator.serviceWorker.ready;
-    const sub = (await reg.pushManager.getSubscription())
-      ?? await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: toBytes(key) });
+    await navigator.serviceWorker.register("/sw.js");
+    const reg = await navigator.serviceWorker.ready;
+    const options = { userVisibleOnly: true, applicationServerKey: toBytes(key) };
+    let sub: PushSubscription;
+    try {
+      sub = await reg.pushManager.subscribe(options);
+    } catch {
+      // A subscription left from an earlier try (or another key) blocks a new one: drop it and try once more.
+      await (await reg.pushManager.getSubscription())?.unsubscribe().catch(() => undefined);
+      sub = await reg.pushManager.subscribe(options);
+    }
     const json = sub.toJSON();
     await api("/push/subscribe", { method: "POST", body: { endpoint: json.endpoint, p256dh: json.keys?.p256dh, auth: json.keys?.auth } });
     setState("on");
@@ -84,4 +91,18 @@ export async function forgetThisDevice() {
   if (!sub) return;
   await api("/push/unsubscribe", { method: "POST", body: { endpoint: sub.endpoint } }).catch(() => undefined);
   await sub.unsubscribe().catch(() => undefined);
+}
+
+/** Why turning notifications on failed, in words a member can act on, with the phone's own error after it. */
+export function pushError(e: unknown): string {
+  if (!(e instanceof Error) || e instanceof ApiError) return "";
+  const raw = `${e.name}: ${e.message}`;
+  const hint = e.name === "NotAllowedError"
+    ? "Notifications aren't allowed for the app. Open phone Settings → Apps → IETE Student Forum → Notifications, turn them on, then try again."
+    : e.name === "AbortError" || /push service/i.test(e.message)
+      ? "The phone's push service didn't answer. Check the internet connection and that Google Play services is up to date (Play Store → search \"Google Play services\" → Update), then try again."
+      : e.name === "InvalidAccessError"
+        ? "The server's push key isn't valid. Tell the Chairperson: check IETE_VAPID_PUBLIC_KEY on Render."
+        : "Turning notifications on didn't work on this phone.";
+  return `${hint} (${raw})`;
 }

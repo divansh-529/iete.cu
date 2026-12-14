@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { api, errorMessage } from "../../api/client";
 import { Alert, Button, Card } from "../../components/ui";
-import { usePush } from "./push";
+import { pushError, usePush } from "./push";
 
 export const APK_URL = "/download/iete-student-forum.apk";
 const DISMISSED = "push-prompt-dismissed";
@@ -40,7 +40,7 @@ export function PushPrompt() {
             try {
               await turnOn();
             } catch (e) {
-              setError(errorMessage(e));
+              setError(pushError(e) || errorMessage(e));
             } finally {
               setBusy(false);
             }
@@ -62,7 +62,7 @@ export function PushCard() {
       await fn();
       if (done) setNote({ tone: "green", text: done });
     } catch (e) {
-      setNote({ tone: "red", text: errorMessage(e) });
+      setNote({ tone: "red", text: pushError(e) || errorMessage(e) });
     } finally {
       setBusy(false);
     }
