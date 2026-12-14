@@ -38,3 +38,4 @@ class MeOut(BaseModel):
     can_record_members: bool
     can_view_roster: bool                   # the team list, also by position
     can_view_accounts: bool                 # team accounts, also by position
+    can_review_hiring: bool = False         # hiring applicants: anyone holding a position

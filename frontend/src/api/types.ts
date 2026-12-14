@@ -29,6 +29,7 @@ export interface Me {
   can_record_members: boolean;
   can_view_roster: boolean;
   can_view_accounts: boolean;
+  can_review_hiring: boolean;
 }
 
 export interface UserPage {
@@ -644,4 +645,93 @@ export interface RosterGroup {
   id: number | null;
   name: string;
   people: RosterPerson[];
+}
+
+// ---------------------------------------------------------------- hiring
+
+export type QuestionKind = "short" | "long" | "choice" | "multi" | "link";
+
+export interface HiringQuestion {
+  id: string;
+  label: string;
+  kind: QuestionKind;
+  required: boolean;
+  help: string | null;
+  options: string[];
+}
+
+export type DriveStatus = "draft" | "open" | "closed";
+export type ApplicationStatus = "applied" | "shortlisted" | "interview" | "selected" | "rejected" | "hired";
+
+export interface HiringDrive {
+  id: number;
+  title: string;
+  slug: string;
+  intro: string | null;
+  positions: string[];
+  questions: HiringQuestion[];
+  status: DriveStatus;
+  closes_at: string | null;
+  created_by: PersonRef;
+  created_at: string;
+  counts: Record<ApplicationStatus | "total", number>;
+}
+
+export interface HiringAccess {
+  can_manage: boolean;
+  can_review: boolean;
+}
+
+export interface ApplicantSummary {
+  id: number;
+  full_name: string;
+  uid: string;
+  email: string;
+  phone: string;
+  course: string;
+  year: string;
+  positions: string[];
+  status: ApplicationStatus;
+  interview_at: string | null;
+  created_at: string;
+  reviews: number;
+  rating: number | null;
+}
+
+export interface ApplicantNote {
+  id: number;
+  kind: "review" | "status" | "interview" | "hired";
+  rating: number | null;
+  status: string | null;
+  note: string | null;
+  by: PersonRef;
+  at: string;
+}
+
+export interface ApplicantDetail extends ApplicantSummary {
+  drive_id: number;
+  drive_title: string;
+  answers: { id: string; label: string; value: string | string[] | null }[];
+  interview_place: string | null;
+  interviewer: PersonRef | null;
+  proposal_id: number | null;
+  notes: ApplicantNote[];
+  can_hire: boolean;
+}
+
+export interface PublicDrive {
+  slug: string;
+  title: string;
+  intro: string | null;
+  positions: string[];
+  questions: HiringQuestion[];
+  open: boolean;
+  closes_at: string | null;
+}
+
+export interface PublicDriveCard {
+  slug: string;
+  title: string;
+  positions: string[];
+  closes_at: string | null;
 }

@@ -17,6 +17,7 @@ from app.users.models import User
 ALL_DEPARTMENTS_POSITIONS = {"Joint Secretary", "Secretary", "Vice Chairperson", "Chairperson"}
 ACCOUNTS_POSITIONS = {"Joint Secretary", "Vice Chairperson", "Chairperson"}
 DELETE_DOCUMENTS_POSITIONS = {"Vice Chairperson", "Chairperson"}
+HIRING_POSITIONS = {"Vice Chairperson", "Chairperson"}
 SHOWN_STATUSES = ("active", "invited")      # not suspended, deactivated, deleted or still proposed
 COLUMNS = (("S.No", 7), ("Name", 26), ("Email", 34), ("Uid", 16), ("Mobile No", 16), ("Department", 26), ("Academic Block", 16))
 TITLE_FILL, HEADER_FILL = PatternFill("solid", fgColor="D9E1F2"), PatternFill("solid", fgColor="1F3864")
@@ -44,6 +45,16 @@ def can_view_roster(db: Session, user: User) -> bool:
 def can_delete_documents(db: Session, user: User) -> bool:
     """Files in Documents and entries in the Document tracker (the Chairperson's rule, 2026-11-13)."""
     return user.is_super_admin or any(p.title in DELETE_DOCUMENTS_POSITIONS for p in _held(db, user))
+
+
+def can_manage_hiring(db: Session, user: User) -> bool:
+    """Design hiring forms, open and close them (the Chairperson's rule, 2026-12-14)."""
+    return user.is_super_admin or any(p.title in HIRING_POSITIONS for p in _held(db, user))
+
+
+def holds_position(db: Session, user: User) -> bool:
+    """Anyone holding a position on the team, who reviews and interviews applicants."""
+    return user.is_super_admin or bool(_held(db, user))
 
 
 def can_view_accounts(db: Session, user: User) -> bool:

@@ -19,6 +19,8 @@ from app.permissions.catalogue import sync_catalogue
 from app.permissions.router import router as permissions_router
 from app.documents.router import router as documents_router
 from app.finance.router import router as finance_router
+from app.hiring.router import public as hiring_public_router
+from app.hiring.router import router as hiring_router
 from app.scores.router import router as scores_router
 from app.tasks.router import router as tasks_router
 from app.tracker.router import router as tracker_router
@@ -27,9 +29,12 @@ from app.users.router import router as users_router
 SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
 # Endpoints a browser calls before it has a CSRF cookie.
 CSRF_EXEMPT = {"/api/auth/login", "/api/auth/accept-invite"}
+# Public forms anyone can send without a session. They read no cookies, so there is nothing to forge.
+CSRF_EXEMPT_PREFIX = "/api/public/"
 # Reachable without logging in. Everything else must declare an auth dependency (see tests).
 PUBLIC_PATHS = {"/api/health", "/api/auth/login", "/api/auth/accept-invite",
-                "/api/auth/invite/{token}"}
+                "/api/auth/invite/{token}", "/api/public/hiring", "/api/public/hiring/{slug}",
+                "/api/public/hiring/{slug}/apply"}
 # Require a login but no specific permission (users acting on their own session).
 SELF_PATHS = {"/api/auth/me", "/api/auth/logout", "/api/auth/change-password",
               "/api/me/org", "/api/me/profile", "/api/notifications", "/api/notifications/read"}
@@ -55,7 +60,7 @@ def create_app() -> FastAPI:
             return JSONResponse(error_body("FORBIDDEN", "Use the portal website."), status_code=403)
         client_ip.set(request_ip(request))
         if (request.method not in SAFE_METHODS and path.startswith("/api/")
-                and path not in CSRF_EXEMPT):
+                and path not in CSRF_EXEMPT and not path.startswith(CSRF_EXEMPT_PREFIX)):
             cookie = request.cookies.get(CSRF_COOKIE)
             header = request.headers.get("x-csrf-token")
             if not cookie or not header or not secrets.compare_digest(cookie, header):
@@ -86,6 +91,8 @@ def create_app() -> FastAPI:
     app.include_router(documents_router)
     app.include_router(finance_router)
     app.include_router(tracker_router)
+    app.include_router(hiring_router)
+    app.include_router(hiring_public_router)
     return app
 
 

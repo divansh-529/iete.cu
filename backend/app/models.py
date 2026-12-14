@@ -6,6 +6,7 @@ from app.events.models import (Event, EventChecklistItem, EventDepartment, Event
                                EventStatusHistory, EventTeamMember)
 from app.finance.models import (FinAccount, FinAppeal, FinAppealComment, FinAttachment, FinReconciliation, FinTransaction,  # noqa: F401
                                 Membership, MembershipCategory)
+from app.hiring.models import Application, ApplicationNote, HiringDrive  # noqa: F401
 from app.members.models import MemberProposal  # noqa: F401
 from app.notifications.models import Notification  # noqa: F401
 from app.scores.models import ScoreCard, ScoreEntry, ScoreRound  # noqa: F401

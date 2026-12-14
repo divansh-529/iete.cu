@@ -37,6 +37,8 @@ const NAV: NavItem[] = [
     icon: "M12 3v5m0 0H6v4m6-4h6v4M4 12h4v4H4zm12 0h4v4h-4zM10 16h4v5h-4zm2-4v4" },
   { to: "/app/team", label: "Team list", show: (me) => me.can_view_roster,
     icon: "M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01" },
+  { to: "/app/hiring", label: "Hiring", show: (me) => me.can_review_hiring,
+    icon: "M9 12h6m-6 4h4M8 4h8l1 2h2a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h2z" },
   { to: "/app/recruitment", label: "Recruitment", permission: ["users.approve", "org.assign"],
     icon: "M15 19v-1a4 4 0 0 0-4-4H7a4 4 0 0 0-4 4v1m6-9a3 3 0 1 0 0-6 3 3 0 0 0 0 6m10-1v6m3-3h-6" },
   { to: "/app/users", label: "Team accounts", show: (me) => me.can_view_accounts,

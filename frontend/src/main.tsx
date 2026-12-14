@@ -14,6 +14,10 @@ import { DashboardPage } from "./features/dashboard/DashboardPage";
 import { DocumentsPage } from "./features/documents/DocumentsPage";
 import { FinancePage } from "./features/finance/FinancePage";
 import { MembershipPage } from "./features/finance/MembershipPage";
+import { ApplicantPage } from "./features/hiring/ApplicantPage";
+import { ApplyPage } from "./features/hiring/ApplyPage";
+import { DrivePage } from "./features/hiring/DrivePage";
+import { HiringPage } from "./features/hiring/HiringPage";
 import { HomePage } from "./features/home/HomePage";
 import { RecruitmentPage } from "./features/members/RecruitmentPage";
 import { PersonScoresPage } from "./features/scores/PersonScoresPage";
@@ -58,6 +62,7 @@ createRoot(document.getElementById("root")!).render(
         <BrowserRouter>
           <Routes>
             <Route path="/" element={<HomePage />} />
+            <Route path="/apply/:slug" element={<ApplyPage />} />
             <Route path="/login" element={<LoginPage />} />
             <Route path="/change-password" element={<ForcedChangePasswordPage />} />
             <Route path="/complete-profile" element={<CompleteProfilePage />} />
@@ -74,6 +79,9 @@ createRoot(document.getElementById("root")!).render(
               <Route path="finance" element={<FinancePage />} />
               <Route path="membership" element={<MembershipPage />} />
               <Route path="recruitment" element={<RecruitmentPage />} />
+              <Route path="hiring" element={<HiringPage />} />
+              <Route path="hiring/:id" element={<DrivePage />} />
+              <Route path="hiring/applicants/:id" element={<ApplicantPage />} />
               <Route path="scores" element={<ScoresPage />} />
               <Route path="scores/people/:id" element={<PersonScoresPage />} />
               <Route path="users" element={<UsersPage />} />
