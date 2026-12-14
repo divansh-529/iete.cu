@@ -2,10 +2,11 @@ import { useEffect, useRef, useState } from "react";
 import type { Stretch } from "../../api/types";
 import { cx } from "../../components/ui";
 
-// The day runs 8 am to 9 pm in half-hours: 26 cells.
+// The day runs 8 am to 9 pm in 20-minute interview slots, three an hour: 39 cells.
 export const FIRST_MIN = 8 * 60;
 export const LAST_MIN = 21 * 60;
-export const STEP = 30;
+export const STEP = 20;
+const PER_HOUR = 60 / STEP;
 export const CELLS = (LAST_MIN - FIRST_MIN) / STEP;
 const DAY_MS = 86_400_000;
 
@@ -39,7 +40,7 @@ export function dayText(d: Date | string, long = false) {
   return new Date(d).toLocaleDateString("en-IN", long ? { weekday: "long", day: "numeric", month: "long" } : { weekday: "short", day: "numeric", month: "short" });
 }
 
-/** Which half-hours of the day are fully inside one of the stretches. */
+/** Which slots of the day are fully inside one of the stretches. */
 export function freeCells(stretches: Stretch[], day: Date): boolean[] {
   const ranges = stretches.map((s) => [new Date(s.start).getTime(), new Date(s.end).getTime()]);
   return Array.from({ length: CELLS }, (_, i) => {
@@ -49,7 +50,7 @@ export function freeCells(stretches: Stretch[], day: Date): boolean[] {
   });
 }
 
-/** For each half-hour, the label of an interview that overlaps it, if any. */
+/** For each slot, the label of an interview that overlaps it, if any. */
 export function busyCells(busy: (Stretch & { label: string })[], day: Date): (string | null)[] {
   return Array.from({ length: CELLS }, (_, i) => {
     const a = cellStart(day, i).getTime();
@@ -58,7 +59,7 @@ export function busyCells(busy: (Stretch & { label: string })[], day: Date): (st
   });
 }
 
-/** Marked half-hours back to stretches of time, joining the neighbours. */
+/** Marked slots back to stretches of time, joining the neighbours. */
 export function toStretches(bits: boolean[], day: Date): Stretch[] {
   const out: Stretch[] = [];
   let from = -1;
@@ -87,7 +88,7 @@ export interface GridRow {
   onChange?: (bits: boolean[]) => void;
 }
 
-/** Rows of half-hour cells. Editable rows are painted by pressing and dragging across them. */
+/** Rows of 20-minute cells. Editable rows are painted by pressing and dragging across them. */
 export function TimeGrid({ rows, pick, onPick, pickLength = 1 }: {
   rows: GridRow[]; pick?: number | null; onPick?: (i: number) => void; pickLength?: number;
 }) {
@@ -122,11 +123,11 @@ export function TimeGrid({ rows, pick, onPick, pickLength = 1 }: {
 
   return (
     <div className="overflow-x-auto pb-2">
-      <div className="grid min-w-[52rem] gap-y-1.5 select-none" style={{ gridTemplateColumns: `10rem repeat(${CELLS}, minmax(1.6rem, 1fr))` }}>
+      <div className="grid min-w-[60rem] gap-y-1.5 select-none" style={{ gridTemplateColumns: `10rem repeat(${CELLS}, minmax(1.2rem, 1fr))` }}>
         <div />
         {Array.from({ length: CELLS }, (_, i) => (
           <div key={i} className="relative h-5 text-[10px] text-slate-400">
-            {i % 2 === 0 && <span className="absolute -left-2 whitespace-nowrap">{cellLabel(i)}</span>}
+            {i % PER_HOUR === 0 && <span className="absolute -left-2 whitespace-nowrap">{cellLabel(i)}</span>}
           </div>
         ))}
         {rows.map((row) => {
@@ -149,7 +150,7 @@ export function TimeGrid({ rows, pick, onPick, pickLength = 1 }: {
                           paint(row, i, true);
                         }}
                         onPointerEnter={() => draft && paint(row, i, false)}
-                        className={cx("h-9 border-r border-white transition-colors", i % 2 === 1 && "border-r-2",
+                        className={cx("h-9 border-r border-white transition-colors", i % PER_HOUR === PER_HOUR - 1 && "border-r-2",
                           row.editable ? "cursor-crosshair touch-none" : onPick ? "cursor-pointer" : "cursor-default",
                           busy ? "bg-[repeating-linear-gradient(135deg,#fecdd3_0_4px,#fda4af_4px_8px)]"
                             : on ? (row.tone === "match" ? "bg-brand-500 hover:bg-brand-600" : row.tone === "applicant" ? "bg-amber-400" : "bg-emerald-400")

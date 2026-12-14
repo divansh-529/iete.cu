@@ -10,7 +10,7 @@ import {
   addDays, busyCells, CELLS, cellStart, dayText, dayWindow, freeCells, Legend, startOfDay, STEP, TimeGrid, timeText, toStretches,
 } from "./TimeGrid";
 
-const LENGTHS = [20, 30, 45, 60];
+const LENGTHS = [20, 40, 60];
 
 /** The coordinator's planner: the applicant's free time beside each interviewer's, and where they all meet. */
 export function PlanRoundPage() {
@@ -34,7 +34,7 @@ function Planner({ applicant, plan }: { applicant: ApplicantDetail; plan: RoundP
   const [panel, setPanel] = useState<PanelPerson[]>(plan.panel);
   const [adding, setAdding] = useState(false);
   const [pick, setPick] = useState<number | null>(current ? Math.round((new Date(current.starts_at).getTime() - cellStart(first, 0).getTime()) / (STEP * 60_000)) : null);
-  const [length, setLength] = useState(current ? Math.round((new Date(current.ends_at).getTime() - new Date(current.starts_at).getTime()) / 60_000) : 30);
+  const [length, setLength] = useState(current ? Math.round((new Date(current.ends_at).getTime() - new Date(current.starts_at).getTime()) / 60_000) : 20);
   const [place, setPlace] = useState(current?.place ?? applicant.interview_place ?? "");
   const [note, setNote] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -150,7 +150,7 @@ function Planner({ applicant, plan }: { applicant: ApplicantDetail; plan: RoundP
                           on ? "border-brand-600 bg-brand-600 text-white" : "border-slate-200 hover:border-slate-300")}>
                   <span className="block text-sm font-semibold">{dayText(d)}</span>
                   <span className={cx("block text-[11px]", on ? "text-white/80" : n ? "text-brand-700" : "text-slate-400")}>
-                    {n ? `${n * STEP / 60}h everyone free` : "no common time"}
+                    {n ? `${n} slot${n > 1 ? "s" : ""} everyone free` : "no common time"}
                   </span>
                 </button>
               );
