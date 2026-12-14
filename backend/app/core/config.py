@@ -43,7 +43,13 @@ class Settings(BaseSettings):
     s3_secret_access_key: str = ""
     s3_region: str = "auto"
 
-    @field_validator("proxy_secret")
+    # Web Push for the Android app and installed web app (app/notifications/push.py). Without the
+    # keys, push is off. Make a pair with: python -m app.notifications.vapid
+    vapid_public_key: str = ""
+    vapid_private_key: str = ""
+    vapid_subject: str = "mailto:noreply@isfcu.online"
+
+    @field_validator("proxy_secret", "vapid_public_key", "vapid_private_key")
     @classmethod
     def _strip_secret(cls, value: str) -> str:
         """Quotes and spaces copied along with the value are not part of the secret."""

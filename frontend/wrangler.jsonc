@@ -10,8 +10,8 @@
     "binding": "ASSETS",
     // Any path that is not a file (e.g. /app/org) gets index.html, so the React router handles it.
     "not_found_handling": "single-page-application",
-    // Only API calls run the Worker; everything else is served straight from the assets.
-    "run_worker_first": ["/api/*"]
+    // Only API calls and the Android app link run the Worker; everything else is served straight from the assets.
+    "run_worker_first": ["/api/*", "/.well-known/assetlinks.json"]
   },
   // The Render backend that /api/* is forwarded to (not a secret).
   "vars": { "BACKEND_URL": "https://iete-cu.onrender.com" },

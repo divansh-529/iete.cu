@@ -3,9 +3,24 @@
 // requests to the backend so the browser only ever talks to one origin, and session cookies
 // stay SameSite=Lax (docs/08-free-tier-hosting.md). Set BACKEND_URL and PROXY_SECRET in the
 // Worker's Settings → Variables and Secrets.
+// The Android app (android/, package online.isfcu.portal) opens this site full screen only if the
+// site names the app's signing key here. The fingerprint is of the key in ISF-app-signing on the
+// Chairperson's computer (see android/README.md).
+const ASSET_LINKS = [{
+  relation: ["delegate_permission/common.handle_all_urls"],
+  target: {
+    namespace: "android_app",
+    package_name: "online.isfcu.portal",
+    sha256_cert_fingerprints: ["20:AA:70:C4:EA:35:17:7B:F1:29:72:1B:BA:DF:81:52:F8:4B:0A:28:5A:E7:30:9E:0B:CF:66:E6:60:2D:3D:35"],
+  },
+}];
+
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
+    if (url.pathname === "/.well-known/assetlinks.json") {
+      return Response.json(ASSET_LINKS, { headers: { "cache-control": "public, max-age=3600" } });
+    }
     if (!url.pathname.startsWith("/api/")) return env.ASSETS.fetch(request);
 
     // Misconfiguration shows up as a readable error instead of a bare 500.

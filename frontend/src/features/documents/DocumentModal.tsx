@@ -5,11 +5,9 @@ import { api, errorMessage } from "../../api/client";
 import type { DocumentDetail, DocumentStatus, DocumentVersion } from "../../api/types";
 import { Alert, Badge, Button, Field, formatDate, Input, Modal, Spinner, Textarea } from "../../components/ui";
 import { ReasonModal } from "../org/modals";
+import { DOCUMENT_STATUS } from "./statusLabels";
 
-export const DOCUMENT_STATUS: Record<DocumentStatus, [string, "slate" | "blue" | "green" | "amber" | "red"]> = {
-  draft: ["Draft", "slate"], submitted: ["Waiting for review", "amber"], approved: ["Approved", "green"],
-  rejected: ["Rejected", "red"], final: ["Final", "blue"], archived: ["Archived", "slate"],
-};
+export { DOCUMENT_STATUS };
 const REVIEW_LABELS: Record<string, [string, "primary" | "secondary" | "danger"]> = {
   submitted: ["Submit for review", "primary"], approved: ["Approve", "primary"], rejected: ["Reject", "danger"],
   final: ["Mark as final", "primary"], archived: ["Archive", "secondary"],

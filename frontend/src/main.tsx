@@ -3,6 +3,7 @@ import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { BrowserRouter, Navigate, Route, Routes } from "react-router";
 import { ApiError } from "./api/client";
+import { registerServiceWorker } from "./features/notifications/push";
 import { AuthProvider } from "./auth/AuthContext";
 import { AccountPage } from "./features/auth/AccountPage";
 import { AcceptInvitePage } from "./features/auth/AcceptInvitePage";
@@ -56,6 +57,8 @@ queryClient.getQueryCache().subscribe((event) => {
     queryClient.setQueryData(["me"], null);
   }
 });
+
+registerServiceWorker();
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>

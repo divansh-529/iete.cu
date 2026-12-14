@@ -1,0 +1,12 @@
+# Build output and logs. The signed APK that members download is frontend/public/download/.
+.gradle/
+build/
+app/build/
+local.properties
+*.apk
+*.aab
+*.idsig
+*.log
+# Never commit the signing key: it lives in Desktop\ISF-app-signing.
+*.keystore
+*.jks

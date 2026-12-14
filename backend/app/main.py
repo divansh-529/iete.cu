@@ -13,6 +13,7 @@ from app.core.errors import error_body, install_error_handlers
 from app.core.request_context import client_ip, from_trusted_proxy, request_ip
 from app.events.router import router as events_router
 from app.members.router import router as members_router
+from app.notifications.router import push_router
 from app.notifications.router import router as notifications_router
 from app.org.router import router as org_router
 from app.permissions.catalogue import sync_catalogue
@@ -37,7 +38,8 @@ PUBLIC_PATHS = {"/api/health", "/api/auth/login", "/api/auth/accept-invite",
                 "/api/public/hiring/{slug}/apply"}
 # Require a login but no specific permission (users acting on their own session).
 SELF_PATHS = {"/api/auth/me", "/api/auth/logout", "/api/auth/change-password",
-              "/api/me/org", "/api/me/profile", "/api/notifications", "/api/notifications/read"}
+              "/api/me/org", "/api/me/profile", "/api/notifications", "/api/notifications/read",
+              "/api/push/key", "/api/push/subscribe", "/api/push/unsubscribe", "/api/push/test"}
 
 
 @asynccontextmanager
@@ -86,6 +88,7 @@ def create_app() -> FastAPI:
     app.include_router(events_router)
     app.include_router(tasks_router)
     app.include_router(notifications_router)
+    app.include_router(push_router)
     app.include_router(members_router)
     app.include_router(scores_router)
     app.include_router(documents_router)

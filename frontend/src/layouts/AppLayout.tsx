@@ -7,6 +7,8 @@ import { useAuth } from "../auth/AuthContext";
 import { BrandLogo } from "../components/Brand";
 import { Button, cx, Modal, Spinner } from "../components/ui";
 import { NotificationsPanel, useNotifications } from "../features/notifications/NotificationsPanel";
+import { forgetThisDevice } from "../features/notifications/push";
+import { PushPrompt } from "../features/notifications/PushSettings";
 
 interface NavItem {
   to: string;
@@ -84,6 +86,7 @@ export function AppLayout() {
 
   async function logout() {
     setLoggingOut(true);
+    await forgetThisDevice();        // the next person on this phone doesn't get these alerts
     await api("/auth/logout", { method: "POST" }).catch(() => undefined);
     // Full page load, so nothing of this user stays in memory for whoever signs in next.
     window.location.replace("/login");
@@ -154,6 +157,7 @@ export function AppLayout() {
       </aside>
       <main className="min-w-0 flex-1 px-4 py-6 sm:px-8 lg:px-10 lg:py-8">
         <div className="mx-auto max-w-7xl">
+          <PushPrompt />
           <Outlet />
         </div>
       </main>

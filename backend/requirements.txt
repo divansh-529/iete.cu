@@ -11,3 +11,4 @@ boto3>=1.35
 python-multipart>=0.0.20
 openpyxl>=3.1
 defusedxml>=0.7
+pywebpush>=2.0

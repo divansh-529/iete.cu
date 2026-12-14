@@ -1,17 +1,8 @@
 import type { EventStatus } from "../../api/types";
-import { Badge, type BadgeTone } from "../../components/ui";
+import { Badge } from "../../components/ui";
+import { EVENT_STATUS } from "./statusLabels";
 
-export const EVENT_STATUS: Record<EventStatus, [string, BadgeTone]> = {
-  draft: ["Draft", "slate"],
-  proposed: ["Proposed", "violet"],
-  awaiting_approval: ["Awaiting approval", "amber"],
-  approved: ["Approved", "green"],
-  open_for_registration: ["Registration open", "green"],
-  ongoing: ["Ongoing", "blue"],
-  completed: ["Completed", "green"],
-  cancelled: ["Cancelled", "red"],
-  archived: ["Archived", "slate"],
-};
+export { EVENT_STATUS };
 
 export function EventStatusBadge({ status }: { status: string }) {
   const [label, tone] = EVENT_STATUS[status as EventStatus] ?? [status, "slate"];

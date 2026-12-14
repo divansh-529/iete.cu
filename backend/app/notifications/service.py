@@ -9,6 +9,7 @@ from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
 from app.core.time import utcnow
+from app.notifications import push
 from app.notifications.models import Notification
 
 DUE_SOON = timedelta(hours=24)
@@ -17,8 +18,10 @@ OPEN_TASK_STATUSES = ("not_started", "assigned", "in_progress")
 
 def notify(db: Session, user_ids, kind: str, payload: dict, actor_id: int | None = None) -> None:
     """Queue a notification for each user (never for the person who caused it). The caller commits."""
-    for uid in {u for u in user_ids if u and u != actor_id}:
+    users = {u for u in user_ids if u and u != actor_id}
+    for uid in users:
         db.add(Notification(user_id=uid, kind=kind, payload=payload))
+    push.queue(db, users, kind, payload)      # sent to their phones once the caller commits
 
 
 def _add_due_soon(db: Session, user_id: int) -> None:

@@ -8,7 +8,7 @@ from app.finance.models import (FinAccount, FinAppeal, FinAppealComment, FinAtta
                                 Membership, MembershipCategory)
 from app.hiring.models import Application, ApplicationNote, FreeSlot, HiringDrive, InterviewRound  # noqa: F401
 from app.members.models import MemberProposal  # noqa: F401
-from app.notifications.models import Notification  # noqa: F401
+from app.notifications.models import Notification, PushSubscription  # noqa: F401
 from app.scores.models import ScoreCard, ScoreEntry, ScoreRound  # noqa: F401
 from app.org.models import (Department, DepartmentMembership, MemberProfile, Position,  # noqa: F401
                             PositionAssignment, Term)
