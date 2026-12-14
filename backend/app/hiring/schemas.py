@@ -46,6 +46,8 @@ class DriveOut(BaseModel):
 class AccessOut(BaseModel):
     can_manage: bool                # design forms, open and close them: the Chairperson and Vice Chairperson
     can_review: bool                # see applicants and review them: anyone holding a position
+    can_assign: bool                # assign interview coordinators: the Chair, Vice Chair, Secretary, Joint Secretary
+    is_coordinator: bool            # coordinates at least one applicant's interviews
 
 
 class AnswerOut(BaseModel):
@@ -69,6 +71,15 @@ class ApplicationSummary(BaseModel):
     created_at: datetime
     reviews: int
     rating: float | None            # average of the reviews that gave one
+    coordinator: PersonRef | None
+    rounds: list["RoundBrief"]
+
+
+class RoundBrief(BaseModel):
+    id: int
+    round: int
+    status: str
+    starts_at: datetime
 
 
 class NoteOut(BaseModel):
@@ -90,6 +101,93 @@ class ApplicationDetail(ApplicationSummary):
     proposal_id: int | None
     notes: list[NoteOut]
     can_hire: bool
+    interview_rounds: list["RoundOut"]
+    can_assign_coordinator: bool
+    can_schedule: bool              # the coordinator, and the leaders
+    can_decide: bool                # also the round's interviewers
+
+
+class PanelPerson(PersonRef):
+    role: str | None
+
+
+class RoundOut(BaseModel):
+    id: int
+    round: int
+    status: str
+    starts_at: datetime
+    ends_at: datetime
+    place: str
+    result_note: str | None
+    panel: list[PanelPerson]
+    scheduled_by: PersonRef | None
+    decided_by: PersonRef | None
+
+
+class ScheduledRound(RoundOut):
+    application_id: int
+    name: str
+    uid: str
+    phone: str
+    positions: list[str]
+    drive_title: str
+    coordinator: PersonRef | None
+
+
+class PlannerOut(BaseModel):
+    round: int
+    panel: list[PanelPerson]        # the suggested interviewers, or those of the round already scheduled
+    current: RoundOut | None
+
+
+class AssignCoordinatorIn(BaseModel):
+    application_ids: list[int] = Field(min_length=1, max_length=500)
+    coordinator_id: int | None
+
+
+class RoundIn(BaseModel):
+    round: Literal[1, 2]
+    starts_at: datetime
+    ends_at: datetime
+    place: str = Field(min_length=2, max_length=200)
+    panel: list[int] = Field(min_length=1, max_length=8)
+    note: str | None = Field(default=None, max_length=500)
+
+
+class RoundResultIn(BaseModel):
+    result: Literal["passed", "failed"]
+    note: str | None = Field(default=None, max_length=1000)
+
+
+class Stretch(BaseModel):
+    start: datetime
+    end: datetime
+
+
+class FreeTimeIn(BaseModel):
+    start: datetime                 # the days shown: everything marked inside is replaced by `slots`
+    end: datetime
+    slots: list[Stretch] = Field(default_factory=list)
+
+
+class BusyStretch(Stretch):
+    label: str
+    round_id: int
+
+
+class FreeTimeOf(BaseModel):
+    slots: list[Stretch]
+    busy: list[BusyStretch]
+
+
+class FreeTimeOut(BaseModel):
+    users: dict[str, FreeTimeOf]
+    applicant: FreeTimeOf | None
+
+
+class MyApplicant(ApplicationSummary):
+    drive_id: int
+    drive_title: str
 
 
 class ReviewIn(BaseModel):
@@ -149,3 +247,8 @@ class ApplyIn(BaseModel):
 
 class ApplyOut(BaseModel):
     reference: str
+
+
+ApplicationSummary.model_rebuild()
+ApplicationDetail.model_rebuild()
+MyApplicant.model_rebuild()

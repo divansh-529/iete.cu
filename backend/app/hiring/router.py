@@ -1,12 +1,18 @@
-from fastapi import APIRouter, Depends, Response
+from fastapi import APIRouter, Depends, Query, Response
 from sqlalchemy.orm import Session
 
 from app.auth.deps import require_in_service
 from app.core.db import get_db
 from app.core.request_context import client_ip
-from app.hiring import service
-from app.hiring.schemas import (AccessOut, ApplicationDetail, ApplicationSummary, ApplyIn, ApplyOut, DriveIn, DriveOut,
-                                DriveStatusIn, HireIn, InterviewIn, PublicDriveCard, PublicDriveOut, ReviewIn, StatusIn)
+from datetime import datetime
+
+from app.hiring import interviews, service
+from app.org import service as org_service
+from app.org.schemas import PersonRef
+from app.hiring.schemas import (AccessOut, ApplicationDetail, ApplicationSummary, ApplyIn, ApplyOut, AssignCoordinatorIn,
+                                DriveIn, DriveOut, DriveStatusIn, FreeTimeIn, FreeTimeOut, HireIn, InterviewIn, MyApplicant,
+                                PlannerOut, PublicDriveCard, PublicDriveOut, ReviewIn, RoundIn, RoundResultIn,
+                                ScheduledRound, StatusIn)
 from app.users.models import User
 
 router = APIRouter(prefix="/api/hiring", tags=["hiring"])
@@ -54,8 +60,8 @@ def delete(drive_id: int, user: User = Depends(_signed_in), db: Session = Depend
 
 @router.get("/drives/{drive_id}/applications", response_model=list[ApplicationSummary])
 def applications(drive_id: int, status: str | None = None, position: str | None = None, q: str | None = None,
-                 user: User = Depends(_signed_in), db: Session = Depends(get_db)):
-    return service.list_applications(db, user, drive_id, status, position, q)
+                 coordinator: str | None = None, user: User = Depends(_signed_in), db: Session = Depends(get_db)):
+    return service.list_applications(db, user, drive_id, status, position, q, coordinator)
 
 
 @router.get("/applications/{application_id}", response_model=ApplicationDetail)
@@ -85,6 +91,73 @@ def interview(application_id: int, body: InterviewIn, user: User = Depends(_sign
 def hire(application_id: int, body: HireIn, user: User = Depends(_signed_in), db: Session = Depends(get_db)):
     service.hire(db, user, application_id, body)
     return service.application_detail(db, user, application_id)
+
+
+# ---------------------------------------------------------------- interviews: see interviews.py
+
+@router.post("/coordinators", status_code=204)
+def assign_coordinator(body: AssignCoordinatorIn, user: User = Depends(_signed_in), db: Session = Depends(get_db)):
+    interviews.assign_coordinator(db, user, body)
+    return Response(status_code=204)
+
+
+@router.get("/people", response_model=list[PersonRef])
+def people(q: str | None = None, limit: int = Query(8, ge=1, le=30), user: User = Depends(_signed_in),
+           db: Session = Depends(get_db)):
+    """Names to pick interviewers and coordinators from, for those who plan interviews."""
+    interviews.ensure_sees_schedule(db, user)
+    return [{"id": u.id, "full_name": u.full_name, "email": u.email} for u in org_service.people(db, q, limit)]
+
+
+@router.get("/my-applicants", response_model=list[MyApplicant])
+def my_applicants(user: User = Depends(_signed_in), db: Session = Depends(get_db)):
+    return service.my_applicants(db, user)
+
+
+@router.get("/applications/{application_id}/planner", response_model=PlannerOut)
+def planner(application_id: int, round: int = 1, user: User = Depends(_signed_in), db: Session = Depends(get_db)):
+    return interviews.planner(db, user, application_id, 2 if round == 2 else 1)
+
+
+@router.post("/applications/{application_id}/rounds", response_model=ApplicationDetail)
+def schedule_round(application_id: int, body: RoundIn, user: User = Depends(_signed_in), db: Session = Depends(get_db)):
+    interviews.schedule_round(db, user, application_id, body)
+    return service.application_detail(db, user, application_id)
+
+
+@router.post("/rounds/{round_id}/result", response_model=ApplicationDetail)
+def round_result(round_id: int, body: RoundResultIn, user: User = Depends(_signed_in), db: Session = Depends(get_db)):
+    return service.application_detail(db, user, interviews.decide_round(db, user, round_id, body))
+
+
+@router.post("/rounds/{round_id}/cancel", response_model=ApplicationDetail)
+def cancel_round(round_id: int, user: User = Depends(_signed_in), db: Session = Depends(get_db)):
+    return service.application_detail(db, user, interviews.cancel_round(db, user, round_id))
+
+
+@router.get("/schedule", response_model=list[ScheduledRound])
+def schedule(start: datetime, end: datetime, user: User = Depends(_signed_in), db: Session = Depends(get_db)):
+    return interviews.schedule(db, user, start, end)
+
+
+@router.get("/free-time", response_model=FreeTimeOut)
+def free_time(start: datetime, end: datetime, users: str = "", application_id: int | None = None,
+              user: User = Depends(_signed_in), db: Session = Depends(get_db)):
+    ids = [int(x) for x in users.split(",") if x.strip().isdigit()]
+    return interviews.free_time(db, user, start, end, ids, application_id)
+
+
+@router.put("/free-time/me", status_code=204)
+def set_my_free_time(body: FreeTimeIn, user: User = Depends(_signed_in), db: Session = Depends(get_db)):
+    interviews.set_my_free_time(db, user, body)
+    return Response(status_code=204)
+
+
+@router.put("/applications/{application_id}/free-time", status_code=204)
+def set_applicant_free_time(application_id: int, body: FreeTimeIn, user: User = Depends(_signed_in),
+                            db: Session = Depends(get_db)):
+    interviews.set_applicant_free_time(db, user, application_id, body)
+    return Response(status_code=204)
 
 
 # ---------------------------------------------------------------- public: no sign-in

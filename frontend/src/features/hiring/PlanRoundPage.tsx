@@ -1,0 +1,202 @@
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMemo, useState } from "react";
+import { Link, useNavigate, useParams, useSearchParams } from "react-router";
+import { api, errorMessage } from "../../api/client";
+import type { ApplicantDetail, FreeTime, PanelPerson, PersonRef, RoundPlanner } from "../../api/types";
+import { Alert, Button, Card, cx, Field, Input, Select, Spinner } from "../../components/ui";
+import { PersonPicker } from "../org/PersonPicker";
+import { ROUND_PANEL } from "./status";
+import {
+  addDays, busyCells, CELLS, cellStart, dayText, dayWindow, freeCells, Legend, startOfDay, STEP, TimeGrid, timeText, toStretches,
+} from "./TimeGrid";
+
+const LENGTHS = [20, 30, 45, 60];
+
+/** The coordinator's planner: the applicant's free time beside each interviewer's, and where they all meet. */
+export function PlanRoundPage() {
+  const id = Number(useParams().id);
+  const [params] = useSearchParams();
+  const round = params.get("round") === "2" ? 2 : 1;
+  const a = useQuery({ queryKey: ["hiring", "applicant", id], queryFn: () => api<ApplicantDetail>(`/hiring/applications/${id}`) });
+  const plan = useQuery({ queryKey: ["hiring", "planner", id, round], queryFn: () => api<RoundPlanner>(`/hiring/applications/${id}/planner?round=${round}`) });
+  if (a.isLoading || plan.isLoading) return <Spinner />;
+  if (a.error || plan.error || !a.data || !plan.data) return <Alert>{errorMessage(a.error ?? plan.error)}</Alert>;
+  return <Planner applicant={a.data} plan={plan.data} key={`${id}-${round}`} />;
+}
+
+function Planner({ applicant, plan }: { applicant: ApplicantDetail; plan: RoundPlanner }) {
+  const qc = useQueryClient();
+  const navigate = useNavigate();
+  const current = plan.current;
+  const first = startOfDay(current ? new Date(current.starts_at) : new Date());
+  const [weekStart, setWeekStart] = useState(first);
+  const [day, setDay] = useState(first);
+  const [panel, setPanel] = useState<PanelPerson[]>(plan.panel);
+  const [adding, setAdding] = useState(false);
+  const [pick, setPick] = useState<number | null>(current ? Math.round((new Date(current.starts_at).getTime() - cellStart(first, 0).getTime()) / (STEP * 60_000)) : null);
+  const [length, setLength] = useState(current ? Math.round((new Date(current.ends_at).getTime() - new Date(current.starts_at).getTime()) / 60_000) : 30);
+  const [place, setPlace] = useState(current?.place ?? applicant.interview_place ?? "");
+  const [note, setNote] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const days = Array.from({ length: 7 }, (_, i) => addDays(weekStart, i));
+  const span = dayWindow(weekStart, 7);
+  const ids = panel.map((p) => p.id).join(",");
+  const freeKey = ["hiring", "free-time", applicant.id, ids, span.start];
+  const free = useQuery({ queryKey: freeKey, queryFn: () => api<FreeTime>(
+    `/hiring/free-time?start=${encodeURIComponent(span.start)}&end=${encodeURIComponent(span.end)}&users=${ids}&application_id=${applicant.id}`) });
+
+  const firstName = applicant.full_name.split(" ")[0];
+  const cellsFor = (d: Date) => {
+    const f = free.data;
+    const mine = freeCells(f?.applicant?.slots ?? [], d);
+    const mineBusy = busyCells(f?.applicant?.busy ?? [], d);
+    const people = panel.map((p) => ({ p, free: freeCells(f?.users[p.id]?.slots ?? [], d), busy: busyCells(f?.users[p.id]?.busy ?? [], d) }));
+    const match = mine.map((on, i) => on && !mineBusy[i] && people.every((x) => x.free[i] && !x.busy[i]));
+    return { mine, mineBusy, people, match };
+  };
+  const today = useMemo(() => free.data && cellsFor(day), [free.data, day, panel]);
+  const pickCells = Math.ceil(length / STEP);
+
+  async function saveApplicant(bits: boolean[]) {
+    setError(null);
+    const w = dayWindow(day);
+    // Show it at once; the server copy follows.
+    qc.setQueryData<FreeTime>(freeKey, (old) => old && { ...old, applicant: { busy: old.applicant?.busy ?? [],
+      slots: [...(old.applicant?.slots ?? []).filter((s) => s.end <= w.start || s.start >= w.end), ...toStretches(bits, day)] } });
+    try {
+      await api(`/hiring/applications/${applicant.id}/free-time`, { method: "PUT", body: { ...w, slots: toStretches(bits, day) } });
+    } catch (e) {
+      setError(errorMessage(e));
+    }
+    qc.invalidateQueries({ queryKey: ["hiring", "free-time", applicant.id] });
+  }
+
+  async function schedule() {
+    if (pick == null) return setError("Tap a time in the grid first.");
+    if (!panel.length) return setError("Add at least one interviewer.");
+    setBusy(true);
+    setError(null);
+    const start = cellStart(day, pick);
+    try {
+      await api(`/hiring/applications/${applicant.id}/rounds`, { method: "POST", body: {
+        round: plan.round, starts_at: start.toISOString(), ends_at: new Date(start.getTime() + length * 60_000).toISOString(),
+        place, panel: panel.map((p) => p.id), note: note || null } });
+      qc.invalidateQueries({ queryKey: ["hiring"] });
+      navigate(`/app/hiring/applicants/${applicant.id}`);
+    } catch (e) {
+      setError(errorMessage(e));
+      setBusy(false);
+    }
+  }
+
+  const warnings = today && pick != null ? [
+    ...Array.from({ length: pickCells }, (_, k) => pick + k).flatMap((i) => [
+      i >= CELLS ? "The interview runs past 9 pm." : null,
+      !today.mine[i] ? `${firstName} hasn't said they're free then.` : null,
+      today.mineBusy[i] ? `${firstName} has another round then.` : null,
+      ...today.people.map((x) => x.busy[i] ? `${x.p.full_name} has another interview then.` : !x.free[i] ? `${x.p.full_name} hasn't marked this time free.` : null),
+    ]),
+  ].filter((w, i, all): w is string => !!w && all.indexOf(w) === i) : [];
+
+  return (
+    <>
+      <Link to={`/app/hiring/applicants/${applicant.id}`} className="text-sm text-brand-700 hover:underline">← {applicant.full_name}</Link>
+      <div className="mt-2 mb-5 flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <h1 className="text-2xl font-semibold text-slate-900">{current ? "Move" : "Plan"} round {plan.round} · {applicant.full_name}</h1>
+          <p className="mt-1 text-sm text-slate-500">
+            Round {plan.round} is with {ROUND_PANEL[plan.round]}. Mark when {firstName} is free (call them on{" "}
+            <a href={`tel:+91${applicant.phone}`} className="font-medium text-brand-700">{applicant.phone}</a>), then tap a blue time where everyone meets.
+          </p>
+        </div>
+      </div>
+
+      <Card title="Interviewers">
+        <div className="flex flex-wrap items-center gap-2">
+          {panel.map((p) => (
+            <span key={p.id} className="inline-flex items-center gap-2 rounded-full bg-slate-100 py-1 pr-2 pl-3 text-sm">
+              <span><span className="font-medium text-slate-900">{p.full_name}</span>{p.role && <span className="text-slate-500"> · {p.role}</span>}</span>
+              <button type="button" onClick={() => setPanel(panel.filter((x) => x.id !== p.id))} aria-label={`Remove ${p.full_name}`} className="text-slate-400 hover:text-red-600">✕</button>
+            </span>
+          ))}
+          {!panel.length && <span className="text-sm text-amber-700">No interviewers yet. Add them below.</span>}
+          {!adding && <Button variant="ghost" onClick={() => setAdding(true)}>+ Add someone</Button>}
+        </div>
+        {plan.round === 1 && !panel.some((p) => p.role?.toLowerCase().includes("lead")) && (
+          <p className="mt-2 text-xs text-amber-700">No team Lead matched “{applicant.positions.join(", ") || "the position"}”. Add the Lead of the team {firstName} applied for.</p>
+        )}
+        {adding && (
+          <div className="mt-3 max-w-md">
+            <PersonPicker source="/hiring/people" value={null} exclude={panel.map((p) => p.id)} onChange={(p: PersonRef | null) => {
+              if (p) setPanel([...panel, { ...p, role: null }]);
+              setAdding(false);
+            }} />
+            <button type="button" className="mt-1 text-xs text-slate-500 hover:underline" onClick={() => setAdding(false)}>Cancel</button>
+          </div>
+        )}
+      </Card>
+
+      <div className="mt-5 rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
+        <div className="mb-4 flex flex-wrap items-center gap-2">
+          <Button variant="secondary" onClick={() => { const w = addDays(weekStart, -7); setWeekStart(w); setDay(w); setPick(null); }}>←</Button>
+          <div className="flex flex-1 gap-1.5 overflow-x-auto">
+            {days.map((d) => {
+              const n = free.data ? cellsFor(d).match.filter(Boolean).length : 0;
+              const on = d.getTime() === day.getTime();
+              return (
+                <button key={d.toISOString()} type="button" onClick={() => { setDay(d); setPick(null); }}
+                        className={cx("min-w-24 flex-1 rounded-lg border px-2 py-2 text-left transition",
+                          on ? "border-brand-600 bg-brand-600 text-white" : "border-slate-200 hover:border-slate-300")}>
+                  <span className="block text-sm font-semibold">{dayText(d)}</span>
+                  <span className={cx("block text-[11px]", on ? "text-white/80" : n ? "text-brand-700" : "text-slate-400")}>
+                    {n ? `${n * STEP / 60}h everyone free` : "no common time"}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+          <Button variant="secondary" onClick={() => { const w = addDays(weekStart, 7); setWeekStart(w); setDay(w); setPick(null); }}>→</Button>
+        </div>
+
+        {!today ? <Spinner /> : (
+          <TimeGrid pick={pick} pickLength={pickCells} onPick={setPick} rows={[
+            { key: "applicant", label: applicant.full_name, sub: "Tap or drag to mark free", tone: "applicant", editable: true,
+              free: today.mine, busy: today.mineBusy, onChange: saveApplicant },
+            ...today.people.map((x) => ({ key: `u${x.p.id}`, label: x.p.full_name, sub: x.p.role, free: x.free, busy: x.busy })),
+            { key: "match", label: "Everyone free", sub: "Tap a time to choose it", tone: "match" as const, free: today.match },
+          ]} />
+        )}
+        <div className="mt-3"><Legend /></div>
+        <p className="mt-2 text-xs text-slate-500">Interviewers mark their own free time under Hiring → Interviews → My free time. You can still choose a time they haven't marked, after checking with them.</p>
+      </div>
+
+      <Card title="The interview" className="mt-5">
+        {error && <div className="mb-4"><Alert>{error}</Alert></div>}
+        <div className="grid gap-4 md:grid-cols-[1fr_10rem_1fr]">
+          <Field label="When">
+            <div className={cx("rounded-md border px-3 py-2 text-sm", pick == null ? "border-dashed border-slate-300 text-slate-400" : "border-slate-300 font-medium text-slate-900")}>
+              {pick == null ? "Tap a time in the grid" : `${dayText(day, true)}, ${timeText(cellStart(day, pick))} – ${timeText(new Date(cellStart(day, pick).getTime() + length * 60_000))}`}
+            </div>
+          </Field>
+          <Field label="How long">
+            <Select value={length} onChange={(e) => setLength(Number(e.target.value))}>
+              {LENGTHS.map((m) => <option key={m} value={m}>{m} minutes</option>)}
+            </Select>
+          </Field>
+          <Field label="Where"><Input value={place} maxLength={200} placeholder="C1 Seminar Hall, or a Google Meet link" onChange={(e) => setPlace(e.target.value)} /></Field>
+        </div>
+        <div className="mt-4"><Field label="Note for the interviewers (optional)"><Input value={note} maxLength={500} onChange={(e) => setNote(e.target.value)} /></Field></div>
+        {pick != null && (warnings.length
+          ? <div className="mt-4"><Alert tone="amber">{warnings.map((w) => <div key={w}>{w}</div>)}</Alert></div>
+          : <div className="mt-4"><Alert tone="green">Everyone is free then ✓</Alert></div>)}
+        <div className="mt-5 flex flex-wrap items-center justify-end gap-3">
+          <span className="mr-auto text-xs text-slate-500">The interviewers get a notification, and it goes on everyone's interview schedule. Tell {firstName} yourself.</span>
+          <Button onClick={schedule} disabled={busy || pick == null || place.trim().length < 2}>
+            {busy ? "Saving…" : current ? `Move round ${plan.round}` : `Schedule round ${plan.round}`}
+          </Button>
+        </div>
+      </Card>
+    </>
+  );
+}

@@ -2,12 +2,13 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router";
 import { api, ApiError, errorMessage } from "../../api/client";
-import type { ApplicantSummary, HiringDrive } from "../../api/types";
-import { Alert, Badge, Button, cx, Empty, formatDate, Input, PageHeader, Select, Spinner, Tabs } from "../../components/ui";
-import { ReasonModal } from "../org/modals";
+import type { ApplicantSummary, HiringDrive, PersonRef } from "../../api/types";
+import { Alert, Badge, Button, cx, Empty, Field, formatDate, Input, PageHeader, Select, Spinner, Tabs } from "../../components/ui";
+import { FormModal, ReasonModal } from "../org/modals";
+import { PersonPicker } from "../org/PersonPicker";
 import { FormBuilder } from "./FormBuilder";
 import { useHiringAccess } from "./HiringPage";
-import { APPLICANT_STATUS, applyLink, DRIVE_STATUS, PIPELINE } from "./status";
+import { APPLICANT_STATUS, applyLink, DRIVE_STATUS, PIPELINE, stage } from "./status";
 
 export function initials(name: string) {
   return name.split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0]).join("").toUpperCase();
@@ -68,7 +69,7 @@ export function DrivePage() {
         <div className="mb-5"><Alert tone="amber">This form is a draft, so nobody can open its link yet. Check the form, then press “Open for applications”.</Alert></div>
       )}
       <Tabs tabs={tabs} value={tab} onChange={(t) => setParams({ tab: t })} />
-      {tab === "form" ? <FormBuilder drive={d} editable={manage} /> : <Applicants drive={d} />}
+      {tab === "form" ? <FormBuilder drive={d} editable={manage} /> : <Applicants drive={d} canAssign={!!access.data?.can_assign} />}
       {deleting && (
         <ReasonModal title="Delete this hiring form?" submitLabel="Delete" danger label="Type DELETE to confirm"
                      warning="The link stops working and the applicants are hidden. They stay in the database for the audit log."
@@ -100,17 +101,22 @@ function ShareLink({ drive }: { drive: HiringDrive }) {
   );
 }
 
-function Applicants({ drive }: { drive: HiringDrive }) {
+function Applicants({ drive, canAssign }: { drive: HiringDrive; canAssign: boolean }) {
   const [params, setParams] = useSearchParams();
   const status = params.get("status") ?? "";
   const position = params.get("position") ?? "";
+  const coordinator = params.get("coordinator") ?? "";
+  const [picking, setPicking] = useState(false);
+  const [chosen, setChosen] = useState<number[]>([]);
+  const [assigning, setAssigning] = useState(false);
   const [q, setQ] = useState("");
   const set = (key: string, value: string) => {
     const next = new URLSearchParams(params);
     if (value) next.set(key, value); else next.delete(key);
     setParams(next, { replace: true });
   };
-  const query = new URLSearchParams({ ...(status && { status }), ...(position && { position }), ...(q.trim() && { q: q.trim() }) }).toString();
+  const query = new URLSearchParams({ ...(status && { status }), ...(position && { position }), ...(coordinator && { coordinator }),
+                                      ...(q.trim() && { q: q.trim() }) }).toString();
   const rows = useQuery({ queryKey: ["hiring", "applicants", drive.id, query],
                           queryFn: () => api<ApplicantSummary[]>(`/hiring/drives/${drive.id}/applications?${query}`) });
   // Kept for the applicant page's "next" and "previous" buttons.
@@ -133,15 +139,39 @@ function Applicants({ drive }: { drive: HiringDrive }) {
             {drive.positions.map((p) => <option key={p}>{p}</option>)}
           </Select>
         )}
+        <Select value={coordinator} onChange={(e) => set("coordinator", e.target.value)} className="w-56">
+          <option value="">Any coordinator</option>
+          <option value="none">No coordinator yet</option>
+        </Select>
+        {canAssign && (
+          <Button variant={picking ? "primary" : "secondary"} className="ml-auto" onClick={() => { setPicking(!picking); setChosen([]); }}>
+            {picking ? "Done choosing" : "Assign coordinators"}
+          </Button>
+        )}
       </div>
+      {picking && (
+        <div className="sticky top-2 z-10 mb-4 flex flex-wrap items-center gap-3 rounded-xl border border-brand-200 bg-brand-50/95 px-4 py-3 shadow-sm backdrop-blur">
+          <span className="text-sm font-medium text-brand-900">{chosen.length ? `${chosen.length} chosen` : "Tap applicants to choose them"}</span>
+          <button type="button" className="text-sm text-brand-700 hover:underline" onClick={() => setChosen(rows.data?.map((r) => r.id) ?? [])}>Choose all shown</button>
+          {chosen.length > 0 && <button type="button" className="text-sm text-slate-500 hover:underline" onClick={() => setChosen([])}>Clear</button>}
+          <Button className="ml-auto" disabled={!chosen.length} onClick={() => setAssigning(true)}>Assign a coordinator</Button>
+        </div>
+      )}
       {rows.isLoading ? <Spinner /> : rows.error ? <Alert>{errorMessage(rows.error)}</Alert> : !rows.data?.length ? (
         <Empty>{drive.counts.total ? "Nobody here with these filters." : "No applications yet. Share the link to start receiving them."}</Empty>
       ) : (
         <ul className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
-          {rows.data.map((a) => (
+          {rows.data.map((a) => {
+            const on = chosen.includes(a.id);
+            const s = stage(a.rounds);
+            return (
             <li key={a.id}>
               <Link to={`/app/hiring/applicants/${a.id}`}
-                    className="group flex h-full flex-col rounded-xl border border-slate-200 bg-white p-4 shadow-sm transition hover:-translate-y-0.5 hover:border-brand-300 hover:shadow-md">
+                    onClick={(e) => { if (picking) { e.preventDefault(); setChosen(on ? chosen.filter((x) => x !== a.id) : [...chosen, a.id]); } }}
+                    className={cx("group relative flex h-full flex-col rounded-xl border bg-white p-4 shadow-sm transition hover:-translate-y-0.5 hover:shadow-md",
+                      on ? "border-brand-500 ring-2 ring-brand-500" : "border-slate-200 hover:border-brand-300")}>
+                {picking && <span className={cx("absolute -top-2 -left-2 flex size-6 items-center justify-center rounded-full border-2 text-xs font-bold",
+                  on ? "border-brand-600 bg-brand-600 text-white" : "border-slate-300 bg-white")}>{on && "✓"}</span>}
                 <div className="flex items-start gap-3">
                   <span className="flex size-11 shrink-0 items-center justify-center rounded-full bg-brand-600 text-sm font-semibold text-white">{initials(a.full_name)}</span>
                   <span className="min-w-0 flex-1">
@@ -155,15 +185,21 @@ function Applicants({ drive }: { drive: HiringDrive }) {
                     {a.positions.map((p) => <span key={p} className="rounded-md bg-slate-100 px-2 py-0.5 text-xs text-slate-700">{p}</span>)}
                   </div>
                 )}
+                <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
+                  {a.rounds.length > 0 && <span className="font-medium text-violet-700">{s.text}</span>}
+                  <span className={a.coordinator ? "text-slate-500" : "text-amber-700"}>{a.coordinator ? `Coordinator: ${a.coordinator.full_name}` : "No coordinator yet"}</span>
+                </div>
                 <div className="mt-auto flex items-center justify-between gap-2 pt-4 text-xs text-slate-500">
                   <span>{a.interview_at ? `Interview ${formatDate(a.interview_at)}` : `Applied ${formatDate(a.created_at, false)}`}</span>
                   {a.rating != null ? <Stars value={a.rating} /> : <span>{a.reviews ? `${a.reviews} review${a.reviews === 1 ? "" : "s"}` : "Not reviewed"}</span>}
                 </div>
               </Link>
             </li>
-          ))}
+            );
+          })}
         </ul>
       )}
+      {assigning && <AssignModal ids={chosen} onClose={() => setAssigning(false)} onDone={() => { setChosen([]); setPicking(false); }} />}
     </>
   );
 }
@@ -175,5 +211,23 @@ function Stage({ label, count, active, onClick }: { label: string; count: number
               active ? "border-brand-600 bg-brand-600 text-white" : "border-slate-200 bg-white text-slate-600 hover:border-slate-300")}>
       {label}<span className={cx("rounded-full px-1.5 text-xs tabular-nums", active ? "bg-white/20" : "bg-slate-100")}>{count}</span>
     </button>
+  );
+}
+
+function AssignModal({ ids, onClose, onDone }: { ids: number[]; onClose: () => void; onDone: () => void }) {
+  const qc = useQueryClient();
+  const [person, setPerson] = useState<PersonRef | null>(null);
+  return (
+    <FormModal title={`Coordinator for ${ids.length} applicant${ids.length > 1 ? "s" : ""}`} submitLabel="Assign" onClose={onClose}
+               onSubmit={async () => {
+                 if (!person) throw new ApiError(422, "PERSON_REQUIRED", "Choose a team member.");
+                 await api("/hiring/coordinators", { method: "POST", body: { application_ids: ids, coordinator_id: person.id } });
+                 qc.invalidateQueries({ queryKey: ["hiring"] });
+                 onDone();
+               }}>
+      <Field group label="Team member" hint="They're told, and see these applicants under Hiring → Interviews to plan their rounds.">
+        <PersonPicker source="/hiring/people" value={person} onChange={setPerson} />
+      </Field>
+    </FormModal>
   );
 }

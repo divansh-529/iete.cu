@@ -2,7 +2,8 @@
 for each applicant that position holders review, interview and hire. See service.py."""
 from datetime import datetime
 
-from sqlalchemy import (BigInteger, CheckConstraint, DateTime, ForeignKey, Identity, Integer, Text, func)
+from sqlalchemy import (BigInteger, CheckConstraint, DateTime, ForeignKey, Identity, Index, Integer, SmallInteger, Text,
+                        func, text)
 from sqlalchemy.dialects.postgresql import INET, JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -10,7 +11,8 @@ from app.core.db import Base
 
 DRIVE_STATUSES = ("draft", "open", "closed")
 APPLICATION_STATUSES = ("applied", "shortlisted", "interview", "selected", "rejected", "hired")
-NOTE_KINDS = ("review", "status", "interview", "hired")
+NOTE_KINDS = ("review", "status", "interview", "hired", "coordinator", "round")
+ROUND_STATUSES = ("scheduled", "passed", "failed", "cancelled")
 
 
 class HiringDrive(Base):
@@ -51,6 +53,8 @@ class Application(Base):
     interview_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     interview_place: Mapped[str | None] = mapped_column(Text)
     interviewer_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    # The team member who looks after this applicant's interview timings (see interviews.py).
+    coordinator_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), index=True)
     proposal_id: Mapped[int | None] = mapped_column(ForeignKey("member_proposals.id"))
     ip: Mapped[str | None] = mapped_column(INET)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
@@ -70,3 +74,48 @@ class ApplicationNote(Base):
     note: Mapped[str | None] = mapped_column(Text)
     by: Mapped[int] = mapped_column(ForeignKey("users.id"))
     at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class InterviewRound(Base):
+    """Round 1 is with the team Lead, the Secretary and the Joint Secretary; round 2 with the Chairperson
+    and Vice Chairperson. A reschedule changes the row; a cancelled one stays for the history."""
+    __tablename__ = "hiring_interview_rounds"
+    __table_args__ = (
+        CheckConstraint(f"status IN {ROUND_STATUSES}", name="hiring_rounds_status_check"),
+        CheckConstraint("round IN (1, 2)", name="hiring_rounds_round_check"),
+        CheckConstraint("ends_at > starts_at", name="hiring_rounds_times_check"),
+        Index("hiring_rounds_one_live", "application_id", "round", unique=True,
+              postgresql_where=text("status <> 'cancelled'")),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, Identity(always=True), primary_key=True)
+    application_id: Mapped[int] = mapped_column(ForeignKey("hiring_applications.id"), index=True)
+    round: Mapped[int] = mapped_column(SmallInteger)
+    starts_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+    ends_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    place: Mapped[str] = mapped_column(Text)
+    panel: Mapped[list] = mapped_column(JSONB, server_default="[]")        # user ids of the interviewers
+    status: Mapped[str] = mapped_column(Text, server_default="scheduled")
+    result_note: Mapped[str | None] = mapped_column(Text)
+    scheduled_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    decided_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class FreeSlot(Base):
+    """A stretch of time someone can be interviewed or interview: an interviewer marks their own, and
+    the coordinator marks the applicant's after talking to them."""
+    __tablename__ = "hiring_free_slots"
+    __table_args__ = (
+        CheckConstraint("(user_id IS NULL) <> (application_id IS NULL)", name="hiring_free_slots_owner_check"),
+        CheckConstraint("ends_at > starts_at", name="hiring_free_slots_times_check"),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, Identity(always=True), primary_key=True)
+    user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), index=True)
+    application_id: Mapped[int | None] = mapped_column(ForeignKey("hiring_applications.id"), index=True)
+    starts_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    ends_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    added_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

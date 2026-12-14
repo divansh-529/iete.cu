@@ -20,6 +20,7 @@ from sqlalchemy.orm import Session
 from app.audit import service as audit
 from app.core.errors import AppError, forbidden, not_found
 from app.core.time import utcnow
+from app.hiring import interviews
 from app.hiring.models import APPLICATION_STATUSES, Application, ApplicationNote, HiringDrive
 from app.hiring.schemas import ApplyIn, DriveIn, HireIn, InterviewIn, ReviewIn, StatusIn
 from app.members import service as members
@@ -42,7 +43,8 @@ def _clean(text: str | None) -> str | None:
 # ---------------------------------------------------------------- access
 
 def access(db: Session, user: User) -> dict:
-    return {"can_manage": can_manage_hiring(db, user), "can_review": _reviewer(db, user)}
+    return {"can_manage": can_manage_hiring(db, user), "can_review": _reviewer(db, user),
+            "can_assign": interviews.can_assign(db, user), "is_coordinator": interviews.is_coordinator(db, user)}
 
 
 def _reviewer(db: Session, user: User) -> bool:
@@ -50,7 +52,8 @@ def _reviewer(db: Session, user: User) -> bool:
 
 
 def can_review(db: Session, user: User) -> bool:
-    return _reviewer(db, user)
+    """Shows Hiring in the menu: position holders, and interview coordinators for their applicants."""
+    return _reviewer(db, user) or (user.user_type == "team" and interviews.is_coordinator(db, user))
 
 
 def _ensure_reviewer(db: Session, user: User) -> None:
@@ -175,10 +178,11 @@ def get_drive(db: Session, user: User, drive_id: int) -> dict:
 # ---------------------------------------------------------------- applicants
 
 def _get_application(db: Session, user: User, application_id: int) -> Application:
-    _ensure_reviewer(db, user)
     a = db.get(Application, application_id)
     if a is None:
         raise not_found("Applicant")
+    if a.coordinator_id != user.id:          # a coordinator opens the applicants they look after
+        _ensure_reviewer(db, user)
     _get_drive(db, a.drive_id)            # a deleted form hides its applicants
     return a
 
@@ -192,15 +196,23 @@ def _ratings(db: Session, ids: list[int]) -> dict[int, tuple[int, float | None]]
     return {a: (n, round(float(avg), 1) if avg is not None else None) for a, n, avg in rows}
 
 
-def _summary(a: Application, rating: tuple[int, float | None] | None) -> dict:
+def _summary(a: Application, rating: tuple[int, float | None] | None, people: dict, rounds: dict) -> dict:
     n, avg = rating or (0, None)
     return {"id": a.id, "full_name": a.full_name, "uid": a.uid, "email": a.email, "phone": a.phone, "course": a.course,
             "year": a.year, "block": a.block, "positions": a.positions, "status": a.status, "interview_at": a.interview_at,
-            "created_at": a.created_at, "reviews": n, "rating": avg}
+            "created_at": a.created_at, "reviews": n, "rating": avg, "coordinator": people.get(a.coordinator_id),
+            "rounds": rounds.get(a.id, [])}
+
+
+def summaries(db: Session, rows: list[Application]) -> list[dict]:
+    ids = [a.id for a in rows]
+    ratings, rounds = _ratings(db, ids), interviews.round_briefs(db, ids)
+    people = people_by_id(db, {a.coordinator_id for a in rows})
+    return [_summary(a, ratings.get(a.id), people, rounds) for a in rows]
 
 
 def list_applications(db: Session, user: User, drive_id: int, status: str | None, position: str | None,
-                      q: str | None) -> list[dict]:
+                      q: str | None, coordinator: str | None = None) -> list[dict]:
     _ensure_reviewer(db, user)
     drive = _get_drive(db, drive_id)
     stmt = select(Application).where(Application.drive_id == drive.id)
@@ -212,9 +224,18 @@ def list_applications(db: Session, user: User, drive_id: int, status: str | None
         like = f"%{q.strip()}%"
         stmt = stmt.where(or_(Application.full_name.ilike(like), Application.uid.ilike(like), Application.email.ilike(like),
                               Application.phone.ilike(like), Application.block.ilike(like)))
+    if coordinator == "none":
+        stmt = stmt.where(Application.coordinator_id.is_(None))
+    elif coordinator and coordinator.isdigit():
+        stmt = stmt.where(Application.coordinator_id == int(coordinator))
     rows = list(db.scalars(stmt.order_by(Application.id.desc()).limit(1000)))
-    ratings = _ratings(db, [a.id for a in rows])
-    return [_summary(a, ratings.get(a.id)) for a in rows]
+    return summaries(db, rows)
+
+
+def my_applicants(db: Session, user: User) -> list[dict]:
+    rows = interviews.my_applicants(db, user)
+    titles = dict(db.execute(select(HiringDrive.id, HiringDrive.title).where(HiringDrive.id.in_({a.drive_id for a in rows} or {0}))).all())
+    return [{**s, "drive_id": a.drive_id, "drive_title": titles[a.drive_id]} for a, s in zip(rows, summaries(db, rows))]
 
 
 def application_detail(db: Session, user: User, application_id: int) -> dict:
@@ -223,7 +244,7 @@ def application_detail(db: Session, user: User, application_id: int) -> dict:
     notes = list(db.scalars(select(ApplicationNote).where(ApplicationNote.application_id == a.id)
                             .order_by(ApplicationNote.at, ApplicationNote.id)))
     people = people_by_id(db, {n.by for n in notes} | {a.interviewer_id})
-    return {**_summary(a, _ratings(db, [a.id]).get(a.id)), "drive_id": drive.id, "drive_title": drive.title,
+    return {**summaries(db, [a])[0], **interviews.detail_extras(db, user, a), "drive_id": drive.id, "drive_title": drive.title,
             "answers": a.answers, "interview_place": a.interview_place, "interviewer": people.get(a.interviewer_id),
             "proposal_id": a.proposal_id,
             "notes": [{"id": n.id, "kind": n.kind, "rating": n.rating, "status": n.status, "note": n.note, "by": people[n.by],
@@ -244,6 +265,7 @@ def review(db: Session, actor: User, application_id: int, body: ReviewIn) -> Non
 
 
 def change_status(db: Session, actor: User, application_id: int, body: StatusIn) -> None:
+    _ensure_reviewer(db, actor)            # not for coordinators who hold no position
     a = _get_application(db, actor, application_id)
     _open_for_changes(a)
     if body.status == a.status:
@@ -257,6 +279,7 @@ def change_status(db: Session, actor: User, application_id: int, body: StatusIn)
 
 
 def schedule_interview(db: Session, actor: User, application_id: int, body: InterviewIn) -> None:
+    _ensure_reviewer(db, actor)            # not for coordinators who hold no position
     a = _get_application(db, actor, application_id)
     _open_for_changes(a)
     interviewer = None
@@ -282,6 +305,7 @@ def schedule_interview(db: Session, actor: User, application_id: int, body: Inte
 
 def hire(db: Session, actor: User, application_id: int, body: HireIn) -> None:
     """Propose the applicant as a member: Recruitment approval then creates their account."""
+    _ensure_reviewer(db, actor)            # not for coordinators who hold no position
     a = _get_application(db, actor, application_id)
     _open_for_changes(a)
     if a.status != "selected":

@@ -680,6 +680,61 @@ export interface HiringDrive {
 export interface HiringAccess {
   can_manage: boolean;
   can_review: boolean;
+  can_assign: boolean;
+  is_coordinator: boolean;
+}
+
+export type RoundStatus = "scheduled" | "passed" | "failed";
+
+export interface RoundBrief {
+  id: number;
+  round: 1 | 2;
+  status: RoundStatus;
+  starts_at: string;
+}
+
+export interface PanelPerson extends PersonRef {
+  role: string | null;
+}
+
+export interface InterviewRound extends RoundBrief {
+  ends_at: string;
+  place: string;
+  result_note: string | null;
+  panel: PanelPerson[];
+  scheduled_by: PersonRef | null;
+  decided_by: PersonRef | null;
+}
+
+export interface ScheduledRound extends InterviewRound {
+  application_id: number;
+  name: string;
+  uid: string;
+  phone: string;
+  positions: string[];
+  drive_title: string;
+  coordinator: PersonRef | null;
+}
+
+export interface RoundPlanner {
+  round: 1 | 2;
+  panel: PanelPerson[];
+  current: InterviewRound | null;
+}
+
+export interface Stretch {
+  start: string;
+  end: string;
+}
+
+export interface FreeTimeOf {
+  slots: Stretch[];
+  busy: (Stretch & { label: string; round_id: number })[];
+}
+
+export interface FreeTime {
+  users: Record<string, FreeTimeOf>;
+  applicant: FreeTimeOf | null;
 }
 
 export interface ApplicantSummary {
@@ -697,11 +752,18 @@ export interface ApplicantSummary {
   created_at: string;
   reviews: number;
   rating: number | null;
+  coordinator: PersonRef | null;
+  rounds: RoundBrief[];
+}
+
+export interface MyApplicant extends ApplicantSummary {
+  drive_id: number;
+  drive_title: string;
 }
 
 export interface ApplicantNote {
   id: number;
-  kind: "review" | "status" | "interview" | "hired";
+  kind: "review" | "status" | "interview" | "hired" | "coordinator" | "round";
   rating: number | null;
   status: string | null;
   note: string | null;
@@ -718,6 +780,10 @@ export interface ApplicantDetail extends ApplicantSummary {
   proposal_id: number | null;
   notes: ApplicantNote[];
   can_hire: boolean;
+  interview_rounds: InterviewRound[];
+  can_assign_coordinator: boolean;
+  can_schedule: boolean;
+  can_decide: boolean;
 }
 
 export interface PublicDrive {

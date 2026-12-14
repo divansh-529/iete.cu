@@ -77,7 +77,7 @@ def test_only_chair_and_vice_chair_design_forms(make_client, org):
     vc, lead = login(make_client, org.vc), login(make_client, org.ops_lead)
     assert lead.post("/api/hiring/drives", json=FORM).status_code == 403
     drive = _open_form(vc)
-    assert lead.get("/api/hiring/access").json() == {"can_manage": False, "can_review": True}
+    assert lead.get("/api/hiring/access").json() == {"can_manage": False, "can_review": True, "can_assign": False, "is_coordinator": False}
     assert lead.post(f"/api/hiring/drives/{drive['id']}/status", json={"status": "closed"}).status_code == 403
     bad = {**FORM, "questions": [{"id": "x", "label": "Pick one", "kind": "choice", "options": ["Only"]}]}
     assert vc.put(f"/api/hiring/drives/{drive['id']}", json=bad).json()["error"]["code"] == "OPTIONS_REQUIRED"
@@ -99,3 +99,96 @@ def test_public_form_checks(make_client, org):
     chair.post(f"/api/hiring/drives/{drive['id']}/status", json={"status": "closed"})
     assert public.get(f"/api/public/hiring/{drive['slug']}").json()["open"] is False
     assert public.post(url, json=APPLY).json()["error"]["code"] == "CLOSED"
+
+
+def test_coordinator_two_rounds_and_free_time(make_client, org):
+    chair = login(make_client, org.chair)
+    drive = chair.post("/api/hiring/drives", json={**FORM, "positions": ["Graphic Designer", "Operations Volunteer"]}).json()
+    chair.post(f"/api/hiring/drives/{drive['id']}/status", json={"status": "open"})
+    public = Client(app)
+    url = f"/api/public/hiring/{drive['slug']}/apply"
+    assert public.post(url, json={**APPLY, "positions": ["Operations Volunteer"]}).status_code == 201
+    assert public.post(url, json={**APPLY, "uid": "23BCS99999", "email": "ravi@gmail.com", "full_name": "Ravi Singh"}).status_code == 201
+    lavish, ravi = sorted(chair.get(f"/api/hiring/drives/{drive['id']}/applications").json(), key=lambda a: a["id"])
+
+    # The Chairperson makes a member with no position the coordinator of both; the member is told.
+    coordinator = login(make_client, org.ops_member)
+    assert coordinator.get("/api/auth/me").json()["can_review_hiring"] is False
+    lead = login(make_client, org.ops_lead)
+    assert lead.post("/api/hiring/coordinators", json={"application_ids": [lavish["id"]], "coordinator_id": org.ops_member.id}).status_code == 403
+    r = chair.post("/api/hiring/coordinators", json={"application_ids": [lavish["id"], ravi["id"]], "coordinator_id": org.ops_member.id})
+    assert r.status_code == 204, r.text
+    assert notifications(coordinator, "hiring.coordinator")[0]["payload"]["count"] == 2
+    assert coordinator.get("/api/auth/me").json()["can_review_hiring"] is True
+    assert coordinator.get("/api/hiring/access").json()["is_coordinator"] is True
+    mine = coordinator.get("/api/hiring/my-applicants").json()
+    assert {a["id"] for a in mine} == {lavish["id"], ravi["id"]} and mine[0]["coordinator"]["id"] == org.ops_member.id
+    assert coordinator.get(f"/api/hiring/drives/{drive['id']}/applications").status_code == 403     # only their own
+    detail = coordinator.get(f"/api/hiring/applications/{lavish['id']}").json()
+    assert detail["can_schedule"] and not detail["can_assign_coordinator"]
+    assert coordinator.post(f"/api/hiring/applications/{lavish['id']}/status", json={"status": "selected"}).status_code == 403
+
+    assert [p["id"] for p in coordinator.get("/api/hiring/people?q=secretary").json()] == [org.secretary.id]
+    assert login(make_client, org.tech_member).get("/api/hiring/people?q=a").status_code == 403
+
+    # Round 1: the Operations Lead (the team applied for) and the Secretary.
+    plan = coordinator.get(f"/api/hiring/applications/{lavish['id']}/planner?round=1").json()
+    assert [p["id"] for p in plan["panel"]] == [org.ops_lead.id, org.secretary.id]
+    assert plan["panel"][1]["role"] == "Secretary"
+    window = {"start": "2027-01-10T00:00:00+05:30", "end": "2027-01-11T00:00:00+05:30"}
+    secretary = login(make_client, org.secretary)
+    r = secretary.put("/api/hiring/free-time/me", json={**window, "slots": [{"start": "2027-01-10T10:00:00+05:30", "end": "2027-01-10T12:00:00+05:30"}]})
+    assert r.status_code == 204, r.text
+    r = coordinator.put(f"/api/hiring/applications/{lavish['id']}/free-time",
+                        json={**window, "slots": [{"start": "2027-01-10T11:00:00+05:30", "end": "2027-01-10T13:00:00+05:30"}]})
+    assert r.status_code == 204, r.text
+    free = coordinator.get(f"/api/hiring/free-time?start=2027-01-10T00:00:00%2B05:30&end=2027-01-11T00:00:00%2B05:30"
+                           f"&users={org.secretary.id},{org.ops_lead.id}&application_id={lavish['id']}").json()
+    assert len(free["users"][str(org.secretary.id)]["slots"]) == 1 and len(free["applicant"]["slots"]) == 1
+    assert free["users"][str(org.ops_lead.id)]["slots"] == []
+
+    at = {"starts_at": "2027-01-10T11:00:00+05:30", "ends_at": "2027-01-10T11:30:00+05:30", "place": "C1 Seminar Hall"}
+    panel = [org.ops_lead.id, org.secretary.id]
+    second = coordinator.post(f"/api/hiring/applications/{lavish['id']}/rounds", json={**at, "round": 2, "panel": [org.vc.id]})
+    assert second.json()["error"]["code"] == "ROUND_ONE_FIRST"
+    r = coordinator.post(f"/api/hiring/applications/{lavish['id']}/rounds", json={**at, "round": 1, "panel": panel})
+    assert r.status_code == 200, r.text
+    assert r.json()["status"] == "interview" and r.json()["interview_rounds"][0]["status"] == "scheduled"
+    assert notifications(lead, "hiring.round") and notifications(secretary, "hiring.round")
+    clash = coordinator.post(f"/api/hiring/applications/{ravi['id']}/rounds", json={**at, "round": 1, "panel": [org.secretary.id]})
+    assert clash.json()["error"]["code"] == "CLASH"
+    assert free_busy(coordinator, org.secretary.id) == 1
+
+    # Everyone who interviews sees the schedule; a member who doesn't, doesn't.
+    span = "start=2027-01-01T00:00:00%2B05:30&end=2027-01-31T00:00:00%2B05:30"
+    assert [s["name"] for s in lead.get(f"/api/hiring/schedule?{span}").json()] == ["Lavish Kumar"]
+    assert login(make_client, org.tech_member).get(f"/api/hiring/schedule?{span}").status_code == 403
+
+    # The Secretary, on the panel, passes Lavish; round 2 is with the Chairperson and Vice Chairperson.
+    round1 = r.json()["interview_rounds"][0]["id"]
+    assert login(make_client, org.tech_member).post(f"/api/hiring/rounds/{round1}/result", json={"result": "passed"}).status_code == 403
+    r = secretary.post(f"/api/hiring/rounds/{round1}/result", json={"result": "passed", "note": "Confident"})
+    assert r.status_code == 200 and r.json()["status"] == "interview"
+    assert notifications(coordinator, "hiring.round_result")
+    plan = coordinator.get(f"/api/hiring/applications/{lavish['id']}/planner?round=2").json()
+    assert [p["id"] for p in plan["panel"]] == [org.chair.id, org.vc.id]
+    r = coordinator.post(f"/api/hiring/applications/{lavish['id']}/rounds",
+                         json={**at, "starts_at": "2027-01-12T15:00:00+05:30", "ends_at": "2027-01-12T15:20:00+05:30",
+                               "round": 2, "panel": [org.chair.id, org.vc.id]})
+    assert r.status_code == 200, r.text
+    round2 = [x for x in r.json()["interview_rounds"] if x["round"] == 2][0]["id"]
+    assert secretary.post(f"/api/hiring/rounds/{round1}/result", json={"result": "failed"}).json()["error"]["code"] == "ALREADY_DECIDED"
+    r = chair.post(f"/api/hiring/rounds/{round2}/result", json={"result": "passed"})
+    assert r.json()["status"] == "selected"
+
+    # Ravi: scheduled, then cancelled.
+    r = coordinator.post(f"/api/hiring/applications/{ravi['id']}/rounds", json={**at, "round": 1, "panel": [org.secretary.id]})
+    assert r.status_code == 200, r.text
+    r = coordinator.post(f"/api/hiring/rounds/{r.json()['interview_rounds'][0]['id']}/cancel")
+    assert r.status_code == 200 and r.json()["interview_rounds"] == []
+    assert notifications(secretary, "hiring.round_cancelled")
+
+
+def free_busy(client, user_id):
+    r = client.get(f"/api/hiring/free-time?start=2027-01-10T00:00:00%2B05:30&end=2027-01-11T00:00:00%2B05:30&users={user_id}")
+    return len(r.json()["users"][str(user_id)]["busy"])

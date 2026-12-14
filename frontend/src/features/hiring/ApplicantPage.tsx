@@ -2,12 +2,14 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState, type ReactNode } from "react";
 import { Link, useParams } from "react-router";
 import { api, ApiError, errorMessage } from "../../api/client";
-import type { ApplicantDetail, ApplicationStatus, Department, PersonRef, Position } from "../../api/types";
-import { Alert, Badge, Button, Card, cx, Field, formatDate, fromInputDateTime, Input, Select, Spinner, Textarea } from "../../components/ui";
+import type { ApplicantDetail, ApplicationStatus, Department, InterviewRound, PersonRef, Position } from "../../api/types";
+import { Alert, Badge, Button, Card, cx, Field, formatDate, Input, Select, Spinner, Textarea } from "../../components/ui";
 import { FormModal } from "../org/modals";
 import { PersonPicker } from "../org/PersonPicker";
 import { initials, Stars } from "./DrivePage";
-import { APPLICANT_STATUS } from "./status";
+import { useHiringAccess } from "./HiringPage";
+import { APPLICANT_STATUS, ROUND_PANEL } from "./status";
+import { dayText, timeText } from "./TimeGrid";
 
 const NOTE_LABEL: Record<string, string> = { review: "reviewed", interview: "scheduled an interview", hired: "hired" };
 
@@ -16,7 +18,8 @@ export function ApplicantPage() {
   const id = Number(useParams().id);
   const qc = useQueryClient();
   const a = useQuery({ queryKey: ["hiring", "applicant", id], queryFn: () => api<ApplicantDetail>(`/hiring/applications/${id}`) });
-  const [modal, setModal] = useState<"interview" | "hire" | "reject" | null>(null);
+  const access = useHiringAccess();
+  const [modal, setModal] = useState<"hire" | "reject" | "coordinator" | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   if (a.isLoading) return <Spinner />;
@@ -27,6 +30,7 @@ export function ApplicantPage() {
   const prev = at > 0 ? order[at - 1] : null;
   const next = at >= 0 && at < order.length - 1 ? order[at + 1] : null;
   const done = p.status === "hired";
+  const reviewer = !!access.data?.can_review;
 
   const refresh = (data?: ApplicantDetail) => {
     if (data) qc.setQueryData(["hiring", "applicant", id], data);
@@ -45,7 +49,8 @@ export function ApplicantPage() {
   return (
     <>
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <Link to={`/app/hiring/${p.drive_id}`} className="text-sm text-brand-700 hover:underline">← {p.drive_title}</Link>
+        {reviewer ? <Link to={`/app/hiring/${p.drive_id}`} className="text-sm text-brand-700 hover:underline">← {p.drive_title}</Link>
+                  : <Link to="/app/hiring/interviews" className="text-sm text-brand-700 hover:underline">← My applicants</Link>}
         {at >= 0 && (
           <div className="flex items-center gap-2 text-sm">
             <span className="text-slate-500">{at + 1} of {order.length}</span>
@@ -97,15 +102,13 @@ export function ApplicantPage() {
         </div>
 
         <div className="space-y-5">
-          <Card title="Next step">
+          <Interviews applicant={p} onSaved={refresh} onCoordinator={() => setModal("coordinator")} />
+          {reviewer && <Card title="Next step">
             {done ? (
               <Alert tone="green">Hired. Their account is in <Link to="/app/recruitment" className="font-semibold underline">Recruitment</Link>, waiting for approval as usual.</Alert>
             ) : (
               <div className="space-y-2">
                 {p.status === "applied" && <Button className="w-full" onClick={() => move("shortlisted")}>Shortlist</Button>}
-                <Button className="w-full" variant={p.status === "shortlisted" ? "primary" : "secondary"} onClick={() => setModal("interview")}>
-                  {p.interview_at ? "Change the interview" : "Schedule an interview"}
-                </Button>
                 {p.status !== "selected" && p.status !== "rejected" && <Button className="w-full" variant={p.status === "interview" ? "primary" : "secondary"} onClick={() => move("selected")}>Select</Button>}
                 {p.can_hire && <Button className="w-full" onClick={() => setModal("hire")}>Hire into a department</Button>}
                 {p.status === "selected" && !p.can_hire && <p className="text-xs text-slate-500">A department Lead or a leader hires selected applicants.</p>}
@@ -114,13 +117,13 @@ export function ApplicantPage() {
                   : <Button className="w-full" variant="secondary" onClick={() => move("shortlisted")}>Reconsider (back to shortlist)</Button>}
               </div>
             )}
-            {p.interview_at && (
+            {p.interview_at && !p.interview_rounds.length && (
               <div className="mt-4 rounded-lg bg-violet-50 p-3 text-sm text-violet-900">
                 <div className="font-semibold">Interview · {formatDate(p.interview_at)}</div>
                 <div>{p.interview_place}{p.interviewer && ` · with ${p.interviewer.full_name}`}</div>
               </div>
             )}
-          </Card>
+          </Card>}
           <Card title="History">
             <ol className="space-y-3 border-l-2 border-slate-100 pl-4 text-sm">
               <li className="relative"><Dot />Applied <span className="block text-xs text-slate-400">{formatDate(p.created_at)}</span></li>
@@ -128,8 +131,9 @@ export function ApplicantPage() {
                 <li key={n.id} className="relative">
                   <Dot />
                   <span className="font-medium">{n.by.full_name}</span>{" "}
-                  {n.kind === "status" ? <>moved to <strong>{APPLICANT_STATUS[n.status as ApplicationStatus]?.[1] ?? n.status}</strong></> : NOTE_LABEL[n.kind]}
-                  {n.note && <span className="block text-slate-600">“{n.note}”</span>}
+                  {n.kind === "status" ? <>moved to <strong>{APPLICANT_STATUS[n.status as ApplicationStatus]?.[1] ?? n.status}</strong></>
+                    : n.kind === "round" || n.kind === "coordinator" ? <span className="block text-slate-700">{n.note}</span> : NOTE_LABEL[n.kind]}
+                  {n.note && n.kind !== "round" && n.kind !== "coordinator" && <span className="block text-slate-600">“{n.note}”</span>}
                   <span className="block text-xs text-slate-400">{formatDate(n.at)}</span>
                 </li>
               ))}
@@ -138,7 +142,7 @@ export function ApplicantPage() {
         </div>
       </div>
 
-      {modal === "interview" && <InterviewModal applicant={p} onClose={() => setModal(null)} onSaved={refresh} />}
+      {modal === "coordinator" && <CoordinatorModal applicant={p} onClose={() => setModal(null)} onSaved={() => refresh()} />}
       {modal === "hire" && <HireModal applicant={p} onClose={() => setModal(null)} onSaved={refresh} />}
       {modal === "reject" && (
         <RejectModal name={p.full_name} onClose={() => setModal(null)} onSubmit={(note) => move("rejected", note)} />
@@ -227,28 +231,6 @@ function Reviews({ applicant, onSaved }: { applicant: ApplicantDetail; onSaved: 
   );
 }
 
-function InterviewModal({ applicant, onClose, onSaved }: { applicant: ApplicantDetail; onClose: () => void; onSaved: (d: ApplicantDetail) => void }) {
-  const [at, setAt] = useState("");
-  const [place, setPlace] = useState(applicant.interview_place ?? "");
-  const [person, setPerson] = useState<PersonRef | null>(applicant.interviewer);
-  const [note, setNote] = useState("");
-  return (
-    <FormModal title={`Interview · ${applicant.full_name}`} submitLabel="Save interview" onClose={onClose}
-               onSubmit={async () => {
-                 const when = fromInputDateTime(at);
-                 if (!when) throw new ApiError(422, "DATE_REQUIRED", "Choose the date and time.");
-                 onSaved(await api<ApplicantDetail>(`/hiring/applications/${applicant.id}/interview`, { method: "POST",
-                   body: { at: when, place, interviewer_id: person?.id ?? null, note: note || null } }));
-               }}>
-      <Field label="Date and time"><Input type="datetime-local" required value={at} onChange={(e) => setAt(e.target.value)} /></Field>
-      <Field label="Where"><Input required minLength={2} maxLength={200} value={place} placeholder="C1 Seminar Hall, or a Google Meet link" onChange={(e) => setPlace(e.target.value)} /></Field>
-      <Field group label="Who takes it (optional)" hint="They get a notification."><PersonPicker value={person} onChange={setPerson} autoFocus={false} /></Field>
-      <Field label="Note (optional)"><Input maxLength={1000} value={note} onChange={(e) => setNote(e.target.value)} /></Field>
-      <p className="text-xs text-slate-500">Tell {applicant.full_name} yourself, by call or WhatsApp on {applicant.phone}.</p>
-    </FormModal>
-  );
-}
-
 function RejectModal({ name, onClose, onSubmit }: { name: string; onClose: () => void; onSubmit: (note: string) => Promise<void> }) {
   const [note, setNote] = useState("");
   return (
@@ -292,6 +274,105 @@ function HireModal({ applicant, onClose, onSaved }: { applicant: ApplicantDetail
         This proposes {applicant.full_name} ({applicant.email}) as a member. Once the Chairperson, Vice Chairperson or Secretary
         approves it in Recruitment, their account is created and they can sign in.
       </p>
+    </FormModal>
+  );
+}
+
+function Interviews({ applicant: p, onSaved, onCoordinator }: { applicant: ApplicantDetail; onSaved: (d: ApplicantDetail) => void; onCoordinator: () => void }) {
+  const [error, setError] = useState<string | null>(null);
+  const [deciding, setDeciding] = useState<{ round: InterviewRound; result: "passed" | "failed" } | null>(null);
+  const r1 = p.interview_rounds.find((r) => r.round === 1);
+  const r2 = p.interview_rounds.find((r) => r.round === 2);
+  const closed = p.status === "hired" || p.status === "rejected";
+  async function cancel(r: InterviewRound) {
+    if (!confirm(`Cancel round ${r.round} on ${dayText(r.starts_at)} at ${timeText(r.starts_at)}? The interviewers are told.`)) return;
+    setError(null);
+    try {
+      onSaved(await api<ApplicantDetail>(`/hiring/rounds/${r.id}/cancel`, { method: "POST" }));
+    } catch (e) {
+      setError(errorMessage(e));
+    }
+  }
+  return (
+    <Card title="Interviews">
+      <div className="mb-4 flex items-center justify-between gap-3 rounded-lg bg-slate-50 px-3 py-2.5">
+        <div className="min-w-0 text-sm">
+          <div className="text-xs font-medium tracking-wide text-slate-500 uppercase">Coordinator</div>
+          <div className={cx("truncate font-medium", p.coordinator ? "text-slate-900" : "text-amber-700")}>{p.coordinator?.full_name ?? "Not assigned yet"}</div>
+        </div>
+        {p.can_assign_coordinator && <Button variant="secondary" onClick={onCoordinator}>{p.coordinator ? "Change" : "Assign"}</Button>}
+      </div>
+      {error && <div className="mb-3"><Alert>{error}</Alert></div>}
+      <ol className="space-y-3">
+        {([1, 2] as const).map((n) => {
+          const r = n === 1 ? r1 : r2;
+          const canPlan = p.can_schedule && !closed && !r && (n === 1 || r1?.status === "passed");
+          return (
+            <li key={n} className={cx("rounded-lg border p-3", r?.status === "scheduled" ? "border-violet-200 bg-violet-50/60" : "border-slate-200")}>
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-semibold text-slate-900">Round {n}</span>
+                {r ? <Badge tone={r.status === "scheduled" ? "violet" : r.status === "passed" ? "green" : "red"}>
+                       {r.status === "scheduled" ? "Scheduled" : r.status === "passed" ? "Passed" : "Not through"}</Badge>
+                   : <span className="text-xs text-slate-400">{n === 2 && r1?.status !== "passed" ? "After round 1" : "Not planned"}</span>}
+              </div>
+              {r ? (
+                <div className="mt-1.5 space-y-1 text-sm">
+                  <div className="font-medium text-slate-800">{dayText(r.starts_at)}, {timeText(r.starts_at)} – {timeText(r.ends_at)}</div>
+                  <div className="text-slate-600">{r.place}</div>
+                  <div className="text-xs text-slate-500">With {r.panel.map((x) => x.full_name + (x.role ? ` (${x.role})` : "")).join(", ")}</div>
+                  {r.result_note && <div className="text-slate-700">“{r.result_note}”{r.decided_by && <span className="text-xs text-slate-400"> · {r.decided_by.full_name}</span>}</div>}
+                  {r.status === "scheduled" && !closed && (
+                    <div className="flex flex-wrap gap-2 pt-2">
+                      {p.can_decide && <Button onClick={() => setDeciding({ round: r, result: "passed" })}>Passed ✓</Button>}
+                      {p.can_decide && <Button variant="secondary" onClick={() => setDeciding({ round: r, result: "failed" })}>Not through</Button>}
+                      {p.can_schedule && <Link to={`/app/hiring/applicants/${p.id}/plan?round=${n}`} className="rounded-lg px-2 py-1.5 text-sm font-medium text-brand-700 hover:bg-brand-50">Move</Link>}
+                      {p.can_schedule && <button type="button" onClick={() => cancel(r)} className="rounded-lg px-2 py-1.5 text-sm font-medium text-red-600 hover:bg-red-50">Cancel</button>}
+                    </div>
+                  )}
+                </div>
+              ) : (
+                <p className="mt-1 text-xs text-slate-500">With {ROUND_PANEL[n]}.</p>
+              )}
+              {canPlan && (
+                <Link to={`/app/hiring/applicants/${p.id}/plan?round=${n}`}
+                      className="mt-3 block rounded-lg bg-brand-600 px-3 py-2 text-center text-sm font-medium text-white hover:bg-brand-700">Plan round {n}</Link>
+              )}
+            </li>
+          );
+        })}
+      </ol>
+      {deciding && <DecideModal applicant={p} {...deciding} onClose={() => setDeciding(null)} onSaved={onSaved} />}
+    </Card>
+  );
+}
+
+function DecideModal({ applicant, round, result, onClose, onSaved }: {
+  applicant: ApplicantDetail; round: InterviewRound; result: "passed" | "failed"; onClose: () => void; onSaved: (d: ApplicantDetail) => void;
+}) {
+  const [note, setNote] = useState("");
+  const first = applicant.full_name.split(" ")[0];
+  const outcome = result === "failed" ? `${first} is marked not selected.`
+    : round.round === 1 ? `${first} goes on to round 2 with the Chairperson and Vice Chairperson, and the coordinator plans it.`
+    : `${first} is selected, ready to be hired into a department.`;
+  return (
+    <FormModal title={result === "passed" ? `${first} passed round ${round.round}` : `${first} is not through round ${round.round}`}
+               submitLabel={result === "passed" ? "Passed" : "Not through"} danger={result === "failed"} onClose={onClose}
+               onSubmit={async () => onSaved(await api<ApplicantDetail>(`/hiring/rounds/${round.id}/result`, { method: "POST", body: { result, note: note || null } }))}>
+      <p className="text-sm text-slate-600">{outcome}</p>
+      <Field label="How it went (optional, only the team sees it)"><Textarea maxLength={1000} value={note} onChange={(e) => setNote(e.target.value)} /></Field>
+    </FormModal>
+  );
+}
+
+function CoordinatorModal({ applicant, onClose, onSaved }: { applicant: ApplicantDetail; onClose: () => void; onSaved: () => void }) {
+  const [person, setPerson] = useState<PersonRef | null>(applicant.coordinator);
+  return (
+    <FormModal title={`Coordinator for ${applicant.full_name}`} submitLabel="Save" onClose={onClose}
+               onSubmit={async () => {
+                 await api("/hiring/coordinators", { method: "POST", body: { application_ids: [applicant.id], coordinator_id: person?.id ?? null } });
+                 onSaved();
+               }}>
+      <Field group label="Team member" hint="They're told, and see this applicant under Hiring → Interviews."><PersonPicker source="/hiring/people" value={person} onChange={setPerson} /></Field>
     </FormModal>
   );
 }

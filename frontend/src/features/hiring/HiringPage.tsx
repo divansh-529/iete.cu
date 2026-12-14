@@ -1,6 +1,6 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
-import { Link, useNavigate } from "react-router";
+import { Link, Navigate, useNavigate } from "react-router";
 import { api, errorMessage } from "../../api/client";
 import type { HiringAccess, HiringDrive } from "../../api/types";
 import { Alert, Badge, Button, Empty, formatDate, PageHeader, Spinner } from "../../components/ui";
@@ -50,6 +50,7 @@ export function HiringPage() {
   }
 
   if (access.isLoading) return <Spinner />;
+  if (!access.data?.can_review && access.data?.is_coordinator) return <Navigate to="/app/hiring/interviews" replace />;
   if (!access.data?.can_review) {
     return (<><PageHeader title="Hiring" /><Alert tone="amber">Hiring is for people who hold a position on the team.</Alert></>);
   }
@@ -57,7 +58,12 @@ export function HiringPage() {
     <>
       <PageHeader title="Hiring"
                   subtitle="Design a form, share its link, and review every applicant one by one: read their answers, interview them and hire."
-                  actions={access.data.can_manage && <Button onClick={create} disabled={busy}>+ New hiring form</Button>} />
+                  actions={<div className="flex flex-wrap gap-2">
+                    <Link to="/app/hiring/interviews" className="inline-flex items-center rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50">
+                      Interviews{access.data.is_coordinator && " · my applicants"}
+                    </Link>
+                    {access.data.can_manage && <Button onClick={create} disabled={busy}>+ New hiring form</Button>}
+                  </div>} />
       {error && <div className="mb-4"><Alert>{error}</Alert></div>}
       {drives.isLoading ? <Spinner /> : drives.error ? <Alert>{errorMessage(drives.error)}</Alert> : !drives.data?.length ? (
         <Empty>{access.data.can_manage ? "No hiring forms yet. Start one with “New hiring form”." : "No hiring forms yet."}</Empty>

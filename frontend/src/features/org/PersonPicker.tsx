@@ -5,13 +5,14 @@ import type { PersonRef } from "../../api/types";
 import { cx, Input } from "../../components/ui";
 
 /** Search team members by name or email and pick one. */
-export function PersonPicker({ value, onChange, exclude = [], autoFocus = true }: {
+export function PersonPicker({ value, onChange, exclude = [], autoFocus = true, source = "/org/people" }: {
   value: PersonRef | null; onChange: (p: PersonRef | null) => void; exclude?: number[]; autoFocus?: boolean;
+  source?: string;      // another search for pages whose users can't use the general one
 }) {
   const [q, setQ] = useState("");
   const results = useQuery({
-    queryKey: ["org-people", q],
-    queryFn: () => api<PersonRef[]>(`/org/people?limit=8&q=${encodeURIComponent(q)}`),
+    queryKey: ["org-people", source, q],
+    queryFn: () => api<PersonRef[]>(`${source}?limit=8&q=${encodeURIComponent(q)}`),
     enabled: !value,
   });
 

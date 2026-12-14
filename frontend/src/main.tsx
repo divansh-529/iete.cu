@@ -18,6 +18,8 @@ import { ApplicantPage } from "./features/hiring/ApplicantPage";
 import { ApplyPage } from "./features/hiring/ApplyPage";
 import { DrivePage } from "./features/hiring/DrivePage";
 import { HiringPage } from "./features/hiring/HiringPage";
+import { InterviewsPage } from "./features/hiring/InterviewsPage";
+import { PlanRoundPage } from "./features/hiring/PlanRoundPage";
 import { HomePage } from "./features/home/HomePage";
 import { RecruitmentPage } from "./features/members/RecruitmentPage";
 import { PersonScoresPage } from "./features/scores/PersonScoresPage";
@@ -80,8 +82,10 @@ createRoot(document.getElementById("root")!).render(
               <Route path="membership" element={<MembershipPage />} />
               <Route path="recruitment" element={<RecruitmentPage />} />
               <Route path="hiring" element={<HiringPage />} />
+              <Route path="hiring/interviews" element={<InterviewsPage />} />
               <Route path="hiring/:id" element={<DrivePage />} />
               <Route path="hiring/applicants/:id" element={<ApplicantPage />} />
+              <Route path="hiring/applicants/:id/plan" element={<PlanRoundPage />} />
               <Route path="scores" element={<ScoresPage />} />
               <Route path="scores/people/:id" element={<PersonScoresPage />} />
               <Route path="users" element={<UsersPage />} />
