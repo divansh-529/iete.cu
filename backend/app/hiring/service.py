@@ -1,7 +1,8 @@
 """Hiring for the core team (the Chairperson's request, 2026-12-14).
 
 1. The Chairperson or Vice Chairperson designs a form: a title, an introduction, the positions open
-   and their own questions. Every form also asks for name, UID, email, mobile, course and year.
+   and their own questions. Every form also asks for name, UID, email, mobile, course, year and
+   academic block.
 2. Opening it gives a public link (/apply/<slug>). Students fill it in without an account; each
    submission becomes an applicant card.
 3. Anyone holding a position on the team opens the cards, reads the answers, writes reviews with a
@@ -194,7 +195,7 @@ def _ratings(db: Session, ids: list[int]) -> dict[int, tuple[int, float | None]]
 def _summary(a: Application, rating: tuple[int, float | None] | None) -> dict:
     n, avg = rating or (0, None)
     return {"id": a.id, "full_name": a.full_name, "uid": a.uid, "email": a.email, "phone": a.phone, "course": a.course,
-            "year": a.year, "positions": a.positions, "status": a.status, "interview_at": a.interview_at,
+            "year": a.year, "block": a.block, "positions": a.positions, "status": a.status, "interview_at": a.interview_at,
             "created_at": a.created_at, "reviews": n, "rating": avg}
 
 
@@ -210,7 +211,7 @@ def list_applications(db: Session, user: User, drive_id: int, status: str | None
     if q and q.strip():
         like = f"%{q.strip()}%"
         stmt = stmt.where(or_(Application.full_name.ilike(like), Application.uid.ilike(like), Application.email.ilike(like),
-                              Application.phone.ilike(like)))
+                              Application.phone.ilike(like), Application.block.ilike(like)))
     rows = list(db.scalars(stmt.order_by(Application.id.desc()).limit(1000)))
     ratings = _ratings(db, [a.id for a in rows])
     return [_summary(a, ratings.get(a.id)) for a in rows]
@@ -385,7 +386,8 @@ def apply(db: Session, slug: str, body: ApplyIn, ip: str | None) -> str:
     if taken:
         raise AppError(409, "ALREADY_APPLIED", "You have already applied with this email or UID. We'll be in touch.")
     a = Application(drive_id=drive.id, full_name=" ".join(body.full_name.split()), uid=uid, email=email, phone=phone,
-                    course=body.course.strip(), year=body.year.strip(), positions=positions, answers=answers, ip=ip)
+                    course=body.course.strip(), year=body.year.strip(),
+                    block=" ".join(body.block.split()).upper(), positions=positions, answers=answers, ip=ip)
     db.add(a)
     db.flush()
     audit.record(db, None, "hiring.apply", "hiring_application", a.id, after={"drive_id": drive.id, "positions": positions})

@@ -5,7 +5,7 @@ import type { HiringDrive, HiringQuestion, QuestionKind } from "../../api/types"
 import { Alert, Button, Card, cx, Field, fromInputDateTime, Input, Select, Textarea, toInputDateTime } from "../../components/ui";
 import { QUESTION_KINDS } from "./status";
 
-const FIXED = ["Full name", "UID", "Email", "Mobile number", "Course / branch", "Year of study"];
+const FIXED = ["Full name", "UID", "Email", "Mobile number", "Course / branch", "Year of study", "Current academic block"];
 
 function newId() {
   return `q${Date.now().toString(36)}${Math.random().toString(36).slice(2, 5)}`;

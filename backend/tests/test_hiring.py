@@ -12,7 +12,7 @@ FORM = {"title": "Core Team Hiring 2027", "intro": "Join the forum.", "positions
             {"id": "work", "label": "Portfolio link", "kind": "link", "required": False},
         ]}
 APPLY = {"full_name": "Lavish  Kumar", "uid": "23bcs10234", "email": "Lavish@Gmail.com", "phone": "+91 98765 43210",
-         "course": "BE CSE", "year": "2nd", "positions": ["Graphic Designer"],
+         "course": "BE CSE", "year": "2nd", "block": "c2", "positions": ["Graphic Designer"],
          "answers": {"why": "I love design.", "tool": "Figma", "work": "https://behance.net/lavish"}}
 
 
@@ -49,6 +49,7 @@ def test_apply_review_interview_hire(make_client, org):
     assert len(cards) == 1
     card = cards[0]
     assert (card["full_name"], card["uid"], card["email"], card["phone"]) == ("Lavish Kumar", "23BCS10234", "lavish@gmail.com", "9876543210")
+    assert card["block"] == "C2"
     assert lead.get(f"/api/hiring/drives/{drive['id']}/applications?position=Technical Team").json() == []
     assert len(lead.get(f"/api/hiring/drives/{drive['id']}/applications?q=lavish").json()) == 1
 

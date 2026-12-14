@@ -126,7 +126,7 @@ function Applicants({ drive }: { drive: HiringDrive }) {
         ))}
       </div>
       <div className="mb-5 flex flex-wrap gap-2">
-        <Input placeholder="Search name, UID, email or phone" value={q} onChange={(e) => setQ(e.target.value)} className="max-w-sm" />
+        <Input placeholder="Search name, UID, email, phone or block" value={q} onChange={(e) => setQ(e.target.value)} className="max-w-sm" />
         {drive.positions.length > 0 && (
           <Select value={position} onChange={(e) => set("position", e.target.value)} className="w-56">
             <option value="">Every position</option>
@@ -146,7 +146,7 @@ function Applicants({ drive }: { drive: HiringDrive }) {
                   <span className="flex size-11 shrink-0 items-center justify-center rounded-full bg-brand-600 text-sm font-semibold text-white">{initials(a.full_name)}</span>
                   <span className="min-w-0 flex-1">
                     <span className="block truncate font-semibold text-slate-900 group-hover:text-brand-700">{a.full_name}</span>
-                    <span className="block truncate text-xs text-slate-500">{a.uid} · {a.course} · {a.year} year</span>
+                    <span className="block truncate text-xs text-slate-500">{a.uid} · {a.course} · {a.year} year{a.block && ` · Block ${a.block}`}</span>
                   </span>
                   <Badge tone={APPLICANT_STATUS[a.status][0]}>{APPLICANT_STATUS[a.status][1]}</Badge>
                 </div>

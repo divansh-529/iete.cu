@@ -690,6 +690,7 @@ export interface ApplicantSummary {
   phone: string;
   course: string;
   year: string;
+  block: string | null;
   positions: string[];
   status: ApplicationStatus;
   interview_at: string | null;

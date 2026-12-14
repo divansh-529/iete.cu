@@ -62,6 +62,7 @@ class ApplicationSummary(BaseModel):
     phone: str
     course: str
     year: str
+    block: str | None
     positions: list[str]
     status: str
     interview_at: datetime | None
@@ -140,6 +141,7 @@ class ApplyIn(BaseModel):
     phone: str = Field(min_length=1, max_length=20)
     course: str = Field(min_length=2, max_length=120)
     year: str = Field(min_length=1, max_length=20)
+    block: str = Field(min_length=1, max_length=20)
     positions: list[str] = Field(default_factory=list, max_length=10)
     answers: dict[str, str | list[str]] = Field(default_factory=dict)
     website: str | None = None          # left empty by people; bots fill it in

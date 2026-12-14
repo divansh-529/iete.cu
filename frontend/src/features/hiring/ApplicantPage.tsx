@@ -63,7 +63,7 @@ export function ApplicantPage() {
           </span>
           <div className="min-w-0 flex-1">
             <h1 className="text-2xl font-semibold text-slate-900">{p.full_name}</h1>
-            <p className="text-sm text-slate-500">UID {p.uid} · {p.course} · {p.year} year · applied {formatDate(p.created_at)}</p>
+            <p className="text-sm text-slate-500">UID {p.uid} · {p.course} · {p.year} year{p.block && ` · Block ${p.block}`} · applied {formatDate(p.created_at)}</p>
           </div>
           <div className="flex items-center gap-3">
             <Stars value={p.rating} />

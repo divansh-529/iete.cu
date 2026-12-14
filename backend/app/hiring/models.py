@@ -43,6 +43,7 @@ class Application(Base):
     phone: Mapped[str] = mapped_column(Text)
     course: Mapped[str] = mapped_column(Text)
     year: Mapped[str] = mapped_column(Text)
+    block: Mapped[str | None] = mapped_column(Text)        # current academic block, such as C2
     positions: Mapped[list] = mapped_column(JSONB, server_default="[]")
     # [{"id", "label", "value"}]: the label is kept as asked, so later form edits don't change old answers.
     answers: Mapped[list] = mapped_column(JSONB, server_default="[]")

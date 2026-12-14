@@ -15,10 +15,10 @@ const STEPS = [
 ];
 
 interface Draft {
-  full_name: string; uid: string; email: string; phone: string; course: string; year: string;
+  full_name: string; uid: string; email: string; phone: string; course: string; year: string; block: string;
   positions: string[]; answers: Record<string, string | string[]>;
 }
-const EMPTY: Draft = { full_name: "", uid: "", email: "", phone: "", course: "", year: "", positions: [], answers: {} };
+const EMPTY: Draft = { full_name: "", uid: "", email: "", phone: "", course: "", year: "", block: "", positions: [], answers: {} };
 
 /** The public hiring form: anyone with the link can apply, no account needed. */
 export function ApplyPage() {
@@ -69,7 +69,7 @@ function Form({ drive }: { drive: PublicDrive }) {
   const set = <K extends keyof Draft>(k: K, v: Draft[K]) => setDraft((d) => ({ ...d, [k]: v }));
   const answer = (id: string, v: string | string[]) => setDraft((d) => ({ ...d, answers: { ...d.answers, [id]: v } }));
   const progress = useMemo(() => {
-    const fixed = [draft.full_name, draft.uid, draft.email, draft.phone, draft.course, draft.year].map((v) => !!v.trim());
+    const fixed = [draft.full_name, draft.uid, draft.email, draft.phone, draft.course, draft.year, draft.block].map((v) => !!v.trim());
     const pos = drive.positions.length ? [draft.positions.length > 0] : [];
     const qs = drive.questions.filter((q) => q.required).map((q) => {
       const v = draft.answers[q.id];
@@ -146,7 +146,8 @@ function Form({ drive }: { drive: PublicDrive }) {
             <Text label="Mobile number" type="tel" value={draft.phone} onChange={(v) => set("phone", v)} placeholder="98765 43210" autoComplete="tel" minLength={10} maxLength={16} />
             <Text label="Email" type="email" value={draft.email} onChange={(v) => set("email", v)} autoComplete="email" className="sm:col-span-2" />
             <Text label="Course / branch" value={draft.course} onChange={(v) => set("course", v)} placeholder="BE CSE" maxLength={120} />
-            <div role="group" aria-label="Year of study">
+            <Text label="Current academic block" value={draft.block} onChange={(v) => set("block", v.toUpperCase())} placeholder="C2" maxLength={20} />
+            <div role="group" aria-label="Year of study" className="sm:col-span-2">
               <span className="lp-label">Year of study</span>
               <span className="grid grid-cols-5 gap-1.5">
                 {YEARS.map((y) => (
