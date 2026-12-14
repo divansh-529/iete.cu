@@ -5,7 +5,6 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.orm import Session
 
 from app.auth.deps import current_user
-from app.core.config import settings
 from app.core.db import get_db
 from app.notifications import push, service
 from app.users.models import User
@@ -62,7 +61,7 @@ class UnsubscribeIn(BaseModel):
 
 @push_router.get("/key", response_model=PushKeyOut)
 def push_key(user: User = Depends(current_user), db: Session = Depends(get_db)):
-    return {"key": settings.vapid_public_key if push.enabled() else None, "devices": push.devices(db, user.id)}
+    return {"key": push.public_key(), "devices": push.devices(db, user.id)}
 
 
 @push_router.post("/subscribe", status_code=204)

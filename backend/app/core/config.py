@@ -44,7 +44,8 @@ class Settings(BaseSettings):
     s3_region: str = "auto"
 
     # Web Push for the Android app and installed web app (app/notifications/push.py). Without the
-    # keys, push is off. Make a pair with: python -m app.notifications.vapid
+    # keys, push is off. Make a pair with: python -m app.notifications.vapid. Only the private key is
+    # needed: the public one is worked out from it (push.keys()).
     vapid_public_key: str = ""
     vapid_private_key: str = ""
     vapid_subject: str = "mailto:noreply@isfcu.online"

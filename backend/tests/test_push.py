@@ -34,7 +34,7 @@ def test_subscribe_test_and_unsubscribe(client, db, sent):
     assert client.get("/api/push/key").json()["devices"] == 0
     assert client.post("/api/push/subscribe", json=SUB).status_code == 204
     assert client.post("/api/push/subscribe", json=SUB).status_code == 204          # the same phone again
-    assert client.get("/api/push/key").json() == {"key": settings.vapid_public_key, "devices": 1}
+    assert client.get("/api/push/key").json() == {"key": push.public_key(), "devices": 1}
     assert client.post("/api/push/test").status_code == 204
     assert sent == [(SUB["endpoint"], {"kind": "push.test", "payload": {"name": "A"}})]
     assert client.post("/api/push/unsubscribe", json={"endpoint": SUB["endpoint"]}).status_code == 204
@@ -80,3 +80,15 @@ def test_push_off_without_keys(db, monkeypatch):
     notify(db, [user.id], "task.assigned", {"title": "Poster"})
     assert push.QUEUE not in db.info
     db.commit()
+
+
+def test_keys_survive_how_they_were_pasted(monkeypatch):
+    public, private = make()
+    for priv_setting, pub_setting in ((private, ""), (f"IETE_VAPID_PRIVATE_KEY={private}", f"IETE_VAPID_PUBLIC_KEY={public}"),
+                                      (f' "{private}"' + chr(10), "junk"), (public, private)):          # the last two are swapped
+        monkeypatch.setattr(settings, "vapid_private_key", priv_setting)
+        monkeypatch.setattr(settings, "vapid_public_key", pub_setting)
+        assert push.keys() == (private, public), (priv_setting, pub_setting)
+    monkeypatch.setattr(settings, "vapid_private_key", "not-a-key")
+    monkeypatch.setattr(settings, "vapid_public_key", "")
+    assert push.enabled() is False

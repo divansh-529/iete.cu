@@ -6,9 +6,15 @@ nothing is sent. Each push carries {kind, payload}, and the service worker write
 the portal's notification list shows (frontend/src/features/notifications/describe.ts).
 Without VAPID keys (tests, local runs) push is off and nothing else changes.
 """
+import base64
+import binascii
 import json
 import logging
 from concurrent.futures import ThreadPoolExecutor
+from functools import lru_cache
+
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric import ec
 
 from sqlalchemy import delete, event, select
 from sqlalchemy.orm import Session
@@ -22,8 +28,44 @@ QUEUE = "push_queue"
 _pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix="push")
 
 
+def _raw(value: str) -> bytes | None:
+    """The key's bytes, forgiving how it was pasted: a leading NAME=, quotes, spaces or line breaks."""
+    value = "".join(value.split()).strip("'\"")
+    if "=" in value.rstrip("="):
+        value = value.split("=", 1)[1].strip("'\"")
+    try:
+        return base64.urlsafe_b64decode(value + "=" * (-len(value) % 4))
+    except (ValueError, binascii.Error):
+        return None
+
+
+@lru_cache(maxsize=4)
+def _keys(private_setting: str, public_setting: str) -> tuple[str, str] | None:
+    """(private, public) as base64url. The private key is the 32-byte one of the two settings, even if
+    they were swapped, and the public key is always worked out from it, so it can't be mistyped."""
+    for candidate in (private_setting, public_setting):
+        raw = _raw(candidate) if candidate else None
+        if raw and len(raw) == 32:
+            key = ec.derive_private_key(int.from_bytes(raw, "big"), ec.SECP256R1())
+            public = key.public_key().public_bytes(serialization.Encoding.X962, serialization.PublicFormat.UncompressedPoint)
+            b64 = lambda b: base64.urlsafe_b64encode(b).rstrip(b"=").decode()  # noqa: E731
+            return b64(raw), b64(public)
+    if private_setting or public_setting:
+        log.error("Push is off: IETE_VAPID_PRIVATE_KEY is not a valid key. Make a new pair with python -m app.notifications.vapid")
+    return None
+
+
+def keys() -> tuple[str, str] | None:
+    return _keys(settings.vapid_private_key, settings.vapid_public_key)
+
+
+def public_key() -> str | None:
+    k = keys()
+    return k[1] if k else None
+
+
 def enabled() -> bool:
-    return bool(settings.vapid_public_key and settings.vapid_private_key)
+    return keys() is not None
 
 
 def queue(db: Session, user_ids, kind: str, payload: dict) -> None:
@@ -54,7 +96,7 @@ def _send(sub: PushSubscription, data: dict) -> bool:
 
     try:
         webpush(subscription_info={"endpoint": sub.endpoint, "keys": {"p256dh": sub.p256dh, "auth": sub.auth}},
-                data=json.dumps(data), vapid_private_key=settings.vapid_private_key,
+                data=json.dumps(data), vapid_private_key=keys()[0],
                 vapid_claims={"sub": settings.vapid_subject}, ttl=86_400, timeout=10)
         return True
     except WebPushException as e:
