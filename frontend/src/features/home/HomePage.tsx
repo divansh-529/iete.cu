@@ -9,8 +9,8 @@ import { cx } from "../../components/ui";
 /** The public front page. Everything here is plain content: edit the lists below to update it. */
 const CONTACT = {
   email: "iete.cu@cumail.in",
-  phone: "+91 98120 69412",
-  phoneHref: "tel:+919812069412",
+  phone: "+91 97282 28521",
+  phoneHref: "tel:+919728228521",
   instagram: "https://www.instagram.com/iete.cu/",
   instagramHandle: "@iete.cu",
   linkedin: "https://lnkd.in/p/gUGRv8wu",
