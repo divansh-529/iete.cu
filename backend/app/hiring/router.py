@@ -10,8 +10,8 @@ from app.hiring import interviews, service
 from app.org import service as org_service
 from app.org.schemas import PersonRef
 from app.hiring.schemas import (AccessOut, ApplicationDetail, ApplicationSummary, ApplyIn, ApplyOut, AssignCoordinatorIn,
-                                DriveIn, DriveOut, DriveStatusIn, FreeTimeIn, FreeTimeOut, HireIn, InterviewIn, MyApplicant,
-                                PlannerOut, PublicDriveCard, PublicDriveOut, ReviewIn, RoundIn, RoundResultIn,
+                                DeciderIn, DriveIn, DriveOut, DriveStatusIn, FreeTimeIn, FreeTimeOut, HireIn, InterviewIn, MyApplicant,
+                                PlannerOut, PublicDriveCard, PublicDriveOut, ReviewIn, RoundIn, RoundRatingIn, RoundResultIn,
                                 ScheduledRound, StatusIn)
 from app.users.models import User
 
@@ -128,6 +128,16 @@ def schedule_round(application_id: int, body: RoundIn, user: User = Depends(_sig
 @router.post("/rounds/{round_id}/result", response_model=ApplicationDetail)
 def round_result(round_id: int, body: RoundResultIn, user: User = Depends(_signed_in), db: Session = Depends(get_db)):
     return service.application_detail(db, user, interviews.decide_round(db, user, round_id, body))
+
+
+@router.put("/rounds/{round_id}/rating", response_model=ApplicationDetail)
+def rate_round(round_id: int, body: RoundRatingIn, user: User = Depends(_signed_in), db: Session = Depends(get_db)):
+    return service.application_detail(db, user, interviews.rate_round(db, user, round_id, body))
+
+
+@router.post("/rounds/{round_id}/decider", response_model=ApplicationDetail)
+def set_decider(round_id: int, body: DeciderIn, user: User = Depends(_signed_in), db: Session = Depends(get_db)):
+    return service.application_detail(db, user, interviews.set_decider(db, user, round_id, body.user_id))
 
 
 @router.post("/rounds/{round_id}/cancel", response_model=ApplicationDetail)

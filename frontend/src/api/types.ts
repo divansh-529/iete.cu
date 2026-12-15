@@ -704,6 +704,16 @@ export interface InterviewRound extends RoundBrief {
   panel: PanelPerson[];
   scheduled_by: PersonRef | null;
   decided_by: PersonRef | null;
+  /** In charge of pass or fail. */
+  decider: PersonRef | null;
+  rated_by: number[];
+  my_rating: { rating: number; remarks: string } | null;
+  /** Everyone's ratings, or null when you may not see them. */
+  ratings: { person: PanelPerson; rating: number; remarks: string; at: string }[] | null;
+  average: number | null;
+  can_rate: boolean;
+  can_decide: boolean;
+  can_set_decider: boolean;
 }
 
 export interface ScheduledRound extends InterviewRound {
@@ -720,6 +730,9 @@ export interface RoundPlanner {
   round: 1 | 2;
   panel: PanelPerson[];
   current: InterviewRound | null;
+  /** The first of these on the panel is in charge unless someone else is chosen. */
+  default_deciders: number[];
+  can_set_decider: boolean;
 }
 
 export interface Stretch {
@@ -783,7 +796,8 @@ export interface ApplicantDetail extends ApplicantSummary {
   interview_rounds: InterviewRound[];
   can_assign_coordinator: boolean;
   can_schedule: boolean;
-  can_decide: boolean;
+  can_change_status: boolean;
+  can_select: boolean;
 }
 
 export interface PublicDrive {

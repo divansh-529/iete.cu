@@ -3,7 +3,7 @@ for each applicant that position holders review, interview and hire. See service
 from datetime import datetime
 
 from sqlalchemy import (BigInteger, CheckConstraint, DateTime, ForeignKey, Identity, Index, Integer, SmallInteger, Text,
-                        func, text)
+                        UniqueConstraint, func, text)
 from sqlalchemy.dialects.postgresql import INET, JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -95,10 +95,30 @@ class InterviewRound(Base):
     ends_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     place: Mapped[str] = mapped_column(Text)
     panel: Mapped[list] = mapped_column(JSONB, server_default="[]")        # user ids of the interviewers
+    # The interviewer who passes or fails the applicant. Empty on rounds from before 0022: see interviews.decider_of.
+    decider_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
     status: Mapped[str] = mapped_column(Text, server_default="scheduled")
     result_note: Mapped[str | None] = mapped_column(Text)
     scheduled_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
     decided_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class RoundRating(Base):
+    """One interviewer's rating out of 10 and remarks for a round. Only some people see them all: see
+    interviews.sees_ratings."""
+    __tablename__ = "hiring_round_ratings"
+    __table_args__ = (
+        CheckConstraint("rating BETWEEN 1 AND 10", name="hiring_round_ratings_rating_check"),
+        UniqueConstraint("round_id", "user_id", name="hiring_round_ratings_one_each"),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, Identity(always=True), primary_key=True)
+    round_id: Mapped[int] = mapped_column(ForeignKey("hiring_interview_rounds.id"))
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    rating: Mapped[int] = mapped_column(SmallInteger)
+    remarks: Mapped[str] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 

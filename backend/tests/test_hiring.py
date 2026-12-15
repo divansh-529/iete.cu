@@ -1,7 +1,12 @@
 """Hiring: the leaders design a form, students apply through the public link, position holders review and hire."""
-import pytest
+from datetime import date
 
-from tests.conftest import Client
+import pytest
+from sqlalchemy import update
+
+from app.hiring.models import InterviewRound
+from app.org.models import Position, PositionAssignment
+from tests.conftest import Client, make_user
 from tests.orgsetup import build_org, login, notifications
 from app.main import app
 
@@ -61,8 +66,9 @@ def test_apply_review_interview_hire(make_client, org):
     assert r.json()["status"] == "interview" and r.json()["interviewer"]["id"] == org.vc.id
     assert notifications(login(make_client, org.vc), "hiring.interview")
     assert lead.post(f"/api/hiring/applications/{app_id}/hire", json={"department_id": org.ops.id}).status_code == 409
-    r = lead.post(f"/api/hiring/applications/{app_id}/status", json={"status": "selected"})
-    assert r.json()["can_hire"]
+    assert lead.post(f"/api/hiring/applications/{app_id}/status", json={"status": "selected"}).status_code == 403   # leaders only
+    r = chair.post(f"/api/hiring/applications/{app_id}/status", json={"status": "selected"})
+    assert r.json()["can_select"] and lead.get(f"/api/hiring/applications/{app_id}").json()["can_hire"]
     r = lead.post(f"/api/hiring/applications/{app_id}/hire", json={"department_id": org.ops.id})
     assert r.status_code == 200, r.text
     hired = r.json()
@@ -192,3 +198,115 @@ def test_coordinator_two_rounds_and_free_time(make_client, org):
 def free_busy(client, user_id):
     r = client.get(f"/api/hiring/free-time?start=2027-01-10T00:00:00%2B05:30&end=2027-01-11T00:00:00%2B05:30&users={user_id}")
     return len(r.json()["users"][str(user_id)]["busy"])
+
+
+def _joint_secretary(db, org):
+    pos = Position(title="Joint Secretary", is_lead=True)
+    db.add(pos)
+    db.flush()
+    js = make_user(db, "jointsec@ietecu.in")
+    db.add(PositionAssignment(user_id=js.id, position_id=pos.id, valid_from=date.today(), start_reason="appointed",
+                              assigned_by=org.chair.id))
+    db.commit()
+    return js
+
+
+def test_ratings_and_the_person_in_charge(make_client, org, db):
+    js_user = _joint_secretary(db, org)
+    chair, vc, secretary, js, lead, coordinator, outsider = (login(make_client, u) for u in (
+        org.chair, org.vc, org.secretary, js_user, org.ops_lead, org.ops_member, org.tech_member))
+    drive = _open_form(chair)
+    Client(app).post(f"/api/public/hiring/{drive['slug']}/apply", json=APPLY)
+    app_id = chair.get(f"/api/hiring/drives/{drive['id']}/applications").json()[0]["id"]
+    chair.post("/api/hiring/coordinators", json={"application_ids": [app_id], "coordinator_id": org.ops_member.id})
+    url = f"/api/hiring/applications/{app_id}"
+    at = {"round": 1, "starts_at": "2027-01-10T11:00:00+05:30", "ends_at": "2027-01-10T11:20:00+05:30", "place": "C1 Seminar Hall"}
+    panel = [org.ops_lead.id, js_user.id, org.secretary.id]
+
+    def one(client, n=1):
+        return next(x for x in client.get(url).json()["interview_rounds"] if x["round"] == n)
+
+    # The Joint Secretary can't schedule a round without the Secretary to end up in charge of it.
+    assert js.post(f"{url}/rounds", json={**at, "panel": [org.ops_lead.id, js_user.id]}).status_code == 403
+    assert coordinator.post(f"{url}/rounds", json={**at, "panel": [org.ops_lead.id]}).json()["error"]["code"] == "DECIDER_REQUIRED"
+    assert coordinator.post(f"{url}/rounds", json={**at, "panel": panel, "decider_id": org.vc.id}).json()["error"]["code"] == "DECIDER_NOT_ON_PANEL"
+    r = coordinator.post(f"{url}/rounds", json={**at, "panel": panel})
+    assert r.status_code == 200, r.text
+    rid = r.json()["interview_rounds"][0]["id"]
+    assert one(chair)["decider"]["id"] == org.secretary.id                    # the Secretary unless someone else is chosen
+    assert notifications(secretary, "hiring.round")[0]["payload"]["in_charge"] is True
+    assert "in_charge" not in notifications(lead, "hiring.round")[0]["payload"]
+    assert js.post(f"{url}/rounds", json={**at, "panel": [org.ops_lead.id, js_user.id]}).status_code == 403
+
+    # Each interviewer rates out of 10 with remarks.
+    rate = f"/api/hiring/rounds/{rid}/rating"
+    assert lead.put(rate, json={"rating": 11, "remarks": "Great"}).status_code == 422
+    assert lead.put(rate, json={"rating": 0, "remarks": "Great"}).status_code == 422
+    assert lead.put(rate, json={"rating": 7, "remarks": "  "}).json()["error"]["code"] == "REMARKS_REQUIRED"
+    assert vc.put(rate, json={"rating": 7, "remarks": "Not on the panel"}).status_code == 403
+    assert lead.put(rate, json={"rating": 6, "remarks": "LEAD-REMARK first"}).status_code == 200
+    assert lead.put(rate, json={"rating": 7, "remarks": "LEAD-REMARK"}).status_code == 200
+    assert js.put(rate, json={"rating": 8, "remarks": "JS-REMARK"}).status_code == 200
+    assert not notifications(secretary, "hiring.round_rated")
+    assert secretary.put(rate, json={"rating": 9, "remarks": "SEC-REMARK"}).status_code == 200
+
+    # Others see their own and how many are in; the person in charge and the leaders see all, the Secretary's too.
+    span = "start=2027-01-01T00:00:00%2B05:30&end=2027-01-31T00:00:00%2B05:30"
+    for client, own in ((lead, "LEAD-REMARK"), (js, "JS-REMARK"), (coordinator, None)):
+        view = one(client)
+        assert view["ratings"] is None and view["average"] is None and len(view["rated_by"]) == 3
+        for body in (client.get(url).text, client.get(f"/api/hiring/schedule?{span}").text):
+            assert [w for w in ("LEAD-REMARK", "JS-REMARK", "SEC-REMARK") if w in body] == ([own] if own else [])
+    for client in (chair, vc, secretary):
+        view = one(client)
+        assert {x["person"]["id"]: x["rating"] for x in view["ratings"]} == {org.ops_lead.id: 7, js_user.id: 8, org.secretary.id: 9}
+        assert view["average"] == 8.0
+
+    # Only the person in charge decides, and the buttons for the rest don't get round it.
+    result = f"/api/hiring/rounds/{rid}/result"
+    for client in (lead, js, coordinator, chair, vc):
+        assert not one(client)["can_decide"] and client.post(result, json={"result": "passed"}).status_code == 403
+    for client in (lead, js, secretary):
+        assert not client.get(url).json()["can_change_status"]
+        for status in ("selected", "rejected", "shortlisted"):
+            assert client.post(f"{url}/status", json={"status": status}).status_code == 403
+
+    # The Secretary is away: the coordinator hands the charge to the Joint Secretary.
+    charge = f"/api/hiring/rounds/{rid}/decider"
+    for client in (lead, js, secretary, outsider):
+        assert client.post(charge, json={"user_id": js_user.id}).status_code == 403
+    assert coordinator.post(charge, json={"user_id": org.vc.id}).status_code == 422
+    assert coordinator.post(charge, json={"user_id": js_user.id}).status_code == 200
+    assert notifications(js, "hiring.round_charge")
+    assert one(js)["can_decide"] and len(one(js)["ratings"]) == 3
+    assert len(one(secretary)["ratings"]) == 3 and secretary.post(result, json={"result": "passed"}).status_code == 403
+    assert js.post(result, json={"result": "passed"}).json()["status"] == "interview"
+    assert lead.put(rate, json={"rating": 1, "remarks": "Too late"}).json()["error"]["code"] == "ALREADY_DECIDED"
+    assert coordinator.post(charge, json={"user_id": org.secretary.id}).json()["error"]["code"] == "ALREADY_DECIDED"
+
+    # Round 2: the Chairperson is in charge by default. A round from before this existed works the same.
+    late = {**at, "round": 2, "starts_at": "2027-01-12T11:00:00+05:30", "ends_at": "2027-01-12T11:20:00+05:30"}
+    assert coordinator.post(f"{url}/rounds", json={**late, "panel": [org.vc.id, org.chair.id]}).status_code == 200
+    second = one(chair, 2)
+    assert second["decider"]["id"] == org.chair.id
+    db.execute(update(InterviewRound).where(InterviewRound.id == second["id"]).values(decider_id=None))
+    db.commit()
+    assert one(chair, 2)["can_decide"] and not one(vc, 2)["can_decide"]
+    vc.put(f"/api/hiring/rounds/{second['id']}/rating", json={"rating": 10, "remarks": "VC-REMARK"})
+    chair.put(f"/api/hiring/rounds/{second['id']}/rating", json={"rating": 9, "remarks": "CHAIR-REMARK"})
+    assert "CHAIR-REMARK" in vc.get(url).text and "VC-REMARK" not in js.get(url).text
+    assert chair.post(f"/api/hiring/rounds/{second['id']}/result", json={"result": "passed"}).json()["status"] == "selected"
+
+
+def test_an_interviewer_without_a_position_can_open_and_rate(make_client, org):
+    chair, member = login(make_client, org.chair), login(make_client, org.tech_member)
+    drive = _open_form(chair)
+    Client(app).post(f"/api/public/hiring/{drive['slug']}/apply", json=APPLY)
+    app_id = chair.get(f"/api/hiring/drives/{drive['id']}/applications").json()[0]["id"]
+    assert member.get(f"/api/hiring/applications/{app_id}").status_code == 403
+    r = chair.post(f"/api/hiring/applications/{app_id}/rounds", json={
+        "round": 1, "starts_at": "2027-01-10T11:00:00+05:30", "ends_at": "2027-01-10T11:20:00+05:30", "place": "C1",
+        "panel": [org.tech_member.id, org.ops_lead.id], "decider_id": org.ops_lead.id})
+    assert r.status_code == 200, r.text
+    r = member.put(f"/api/hiring/rounds/{r.json()['interview_rounds'][0]['id']}/rating", json={"rating": 5, "remarks": "Fine"})
+    assert r.status_code == 200 and r.json()["interview_rounds"][0]["my_rating"] == {"rating": 5, "remarks": "Fine"}

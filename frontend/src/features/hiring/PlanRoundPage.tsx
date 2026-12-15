@@ -5,6 +5,7 @@ import { api, errorMessage } from "../../api/client";
 import type { ApplicantDetail, FreeTime, PanelPerson, PersonRef, RoundPlanner } from "../../api/types";
 import { Alert, Button, Card, cx, Field, Input, Select, Spinner } from "../../components/ui";
 import { PersonPicker } from "../org/PersonPicker";
+import { DeciderSelect } from "./RoundRatings";
 import { ROUND_PANEL } from "./status";
 import {
   addDays, busyCells, CELLS, cellStart, dayText, dayWindow, freeCells, Legend, startOfDay, STEP, TimeGrid, timeText, toStretches,
@@ -32,6 +33,7 @@ function Planner({ applicant, plan }: { applicant: ApplicantDetail; plan: RoundP
   const [weekStart, setWeekStart] = useState(first);
   const [day, setDay] = useState(first);
   const [panel, setPanel] = useState<PanelPerson[]>(plan.panel);
+  const [chosen, setChosen] = useState<number | null>(current?.decider?.id ?? null);      // in charge of pass or fail
   const [adding, setAdding] = useState(false);
   const [pick, setPick] = useState<number | null>(current ? Math.round((new Date(current.starts_at).getTime() - cellStart(first, 0).getTime()) / (STEP * 60_000)) : null);
   const [length, setLength] = useState(current ? Math.round((new Date(current.ends_at).getTime() - new Date(current.starts_at).getTime()) / 60_000) : 20);
@@ -39,6 +41,8 @@ function Planner({ applicant, plan }: { applicant: ApplicantDetail; plan: RoundP
   const [note, setNote] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const onPanel = (uid: number | null) => panel.find((p) => p.id === uid);
+  const decider = onPanel(chosen) ?? onPanel(plan.default_deciders.find((uid) => onPanel(uid)) ?? null);
   const days = Array.from({ length: 7 }, (_, i) => addDays(weekStart, i));
   const span = dayWindow(weekStart, 7);
   const ids = panel.map((p) => p.id).join(",");
@@ -75,13 +79,14 @@ function Planner({ applicant, plan }: { applicant: ApplicantDetail; plan: RoundP
   async function schedule() {
     if (pick == null) return setError("Tap a time in the grid first.");
     if (!panel.length) return setError("Add at least one interviewer.");
+    if (plan.can_set_decider && !decider) return setError("Choose who decides pass or fail, under Interviewers.");
     setBusy(true);
     setError(null);
     const start = cellStart(day, pick);
     try {
       await api(`/hiring/applications/${applicant.id}/rounds`, { method: "POST", body: {
         round: plan.round, starts_at: start.toISOString(), ends_at: new Date(start.getTime() + length * 60_000).toISOString(),
-        place, panel: panel.map((p) => p.id), note: note || null } });
+        place, panel: panel.map((p) => p.id), decider_id: plan.can_set_decider ? decider?.id : null, note: note || null } });
       qc.invalidateQueries({ queryKey: ["hiring"] });
       navigate(`/app/hiring/applicants/${applicant.id}`);
     } catch (e) {
@@ -133,6 +138,17 @@ function Planner({ applicant, plan }: { applicant: ApplicantDetail; plan: RoundP
               setAdding(false);
             }} />
             <button type="button" className="mt-1 text-xs text-slate-500 hover:underline" onClick={() => setAdding(false)}>Cancel</button>
+          </div>
+        )}
+        {panel.length > 0 && (
+          <div className="mt-4 max-w-md border-t border-slate-100 pt-4">
+            {plan.can_set_decider ? (
+              <Field label="Who decides pass or fail?" hint="Everyone rates out of 10 with remarks. Only this person passes or fails the applicant.">
+                <DeciderSelect people={panel} value={decider ? String(decider.id) : ""} onChange={(v) => setChosen(v ? Number(v) : null)} />
+              </Field>
+            ) : (
+              <p className="text-sm text-slate-600">Decides pass or fail: <strong className="text-slate-900">{decider?.full_name ?? "nobody yet"}</strong>. The Chairperson, Vice Chairperson or coordinator can change it.</p>
+            )}
           </div>
         )}
       </Card>

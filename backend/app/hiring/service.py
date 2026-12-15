@@ -6,7 +6,9 @@
 2. Opening it gives a public link (/apply/<slug>). Students fill it in without an account; each
    submission becomes an applicant card.
 3. Anyone holding a position on the team opens the cards, reads the answers, writes reviews with a
-   rating, shortlists, schedules interviews, and selects or rejects.
+   rating, and shortlists or turns down. Once interviews are planned, the person in charge of each
+   round passes or fails the applicant (interviews.py); past that, only the Chairperson and Vice
+   Chairperson change the status.
 4. A selected applicant is hired into a department (and position), which creates a member proposal:
    the account goes through Recruitment approval as usual.
 """
@@ -181,7 +183,8 @@ def _get_application(db: Session, user: User, application_id: int) -> Applicatio
     a = db.get(Application, application_id)
     if a is None:
         raise not_found("Applicant")
-    if a.coordinator_id != user.id:          # a coordinator opens the applicants they look after
+    # A coordinator opens the applicants they look after, and an interviewer those they interview.
+    if a.coordinator_id != user.id and not interviews.on_panel(db, user, a):
         _ensure_reviewer(db, user)
     _get_drive(db, a.drive_id)            # a deleted form hides its applicants
     return a
@@ -249,7 +252,18 @@ def application_detail(db: Session, user: User, application_id: int) -> dict:
             "proposal_id": a.proposal_id,
             "notes": [{"id": n.id, "kind": n.kind, "rating": n.rating, "status": n.status, "note": n.note, "by": people[n.by],
                        "at": n.at} for n in notes],
+            "can_change_status": _may_change_status(db, user, a), "can_select": can_manage_hiring(db, user),
             "can_hire": a.status == "selected" and has_any(db, user, "org.assign")}
+
+
+def _may_change_status(db: Session, user: User, a: Application) -> bool:
+    """Once there are interview rounds, they decide; only the Chairperson and Vice Chairperson step in."""
+    return can_manage_hiring(db, user) or (_reviewer(db, user) and not interviews.has_rounds(db, a))
+
+
+def _ensure_may_change_status(db: Session, user: User, a: Application) -> None:
+    if not _may_change_status(db, user, a):
+        raise forbidden("The interviews decide now. Only the Chairperson and Vice Chairperson change the status outside them.")
 
 
 def _open_for_changes(a: Application) -> None:
@@ -268,6 +282,9 @@ def change_status(db: Session, actor: User, application_id: int, body: StatusIn)
     _ensure_reviewer(db, actor)            # not for coordinators who hold no position
     a = _get_application(db, actor, application_id)
     _open_for_changes(a)
+    _ensure_may_change_status(db, actor, a)
+    if body.status == "selected" and not can_manage_hiring(db, actor):
+        raise forbidden("Only the Chairperson and Vice Chairperson select someone without the interviews.")
     if body.status == a.status:
         return
     before = a.status
@@ -282,6 +299,7 @@ def schedule_interview(db: Session, actor: User, application_id: int, body: Inte
     _ensure_reviewer(db, actor)            # not for coordinators who hold no position
     a = _get_application(db, actor, application_id)
     _open_for_changes(a)
+    _ensure_may_change_status(db, actor, a)
     interviewer = None
     if body.interviewer_id is not None:
         interviewer = db.get(User, body.interviewer_id)

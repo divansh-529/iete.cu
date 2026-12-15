@@ -4,6 +4,11 @@
   after their timings. The Chairperson, Vice Chairperson, Secretary and Joint Secretary assign them.
 - Round 1 is with the Lead of the team the applicant applied for, the Secretary and the Joint
   Secretary. Those who pass go to round 2, with the Chairperson and Vice Chairperson.
+- Every interviewer gives a rating out of 10 and remarks. One of them is in charge of the round and
+  passes or fails the applicant: the Secretary in round 1 (the Joint Secretary without them), the
+  Chairperson in round 2, or whoever the Chairperson, Vice Chairperson or coordinator puts in charge.
+  The person in charge, the Chairperson, Vice Chairperson and Secretary see every rating; the other
+  interviewers see only their own (the Chairperson's request, 2026-12-15).
 - Interviewers mark when they are free; the coordinator marks when the applicant is free. The
   planner shows where everyone overlaps, and the coordinator schedules the round there.
 - Every scheduled round is on one schedule that all interviewers and coordinators can see.
@@ -12,13 +17,14 @@ import re
 from datetime import datetime, timedelta, timezone
 
 from sqlalchemy import or_, select
+from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
 from app.audit import service as audit
 from app.core.errors import AppError, forbidden, not_found
 from app.core.time import utcnow
-from app.hiring.models import Application, ApplicationNote, FreeSlot, HiringDrive, InterviewRound
-from app.hiring.schemas import AssignCoordinatorIn, FreeTimeIn, RoundIn, RoundResultIn
+from app.hiring.models import Application, ApplicationNote, FreeSlot, HiringDrive, InterviewRound, RoundRating
+from app.hiring.schemas import AssignCoordinatorIn, FreeTimeIn, RoundIn, RoundRatingIn, RoundResultIn
 from app.notifications.service import notify
 from app.org.models import Department, Position, PositionAssignment
 from app.org.roster import can_manage_hiring, holds_position, sees_all
@@ -28,6 +34,7 @@ from app.users.models import User
 IST = timezone(timedelta(hours=5, minutes=30))
 LIVE_USER = ("active", "invited")
 ROUND_PANELS = {1: ("Secretary", "Joint Secretary"), 2: ("Chairperson", "Vice Chairperson")}
+RATING_VIEWERS = ("Chairperson", "Vice Chairperson", "Secretary")
 GENERIC_WORDS = {"team", "lead", "head", "member", "members", "core", "forum", "department", "manager", "and", "the"}
 MAX_WINDOW = timedelta(days=31)
 
@@ -50,6 +57,26 @@ def can_assign(db: Session, user: User) -> bool:
 
 def can_schedule(db: Session, user: User, a: Application) -> bool:
     return a.coordinator_id == user.id or can_assign(db, user)
+
+
+def on_panel(db: Session, user: User, a: Application) -> bool:
+    return user.user_type == "team" and db.scalar(select(InterviewRound.id).where(
+        InterviewRound.application_id == a.id, InterviewRound.status != "cancelled",
+        InterviewRound.panel.contains([user.id])).limit(1)) is not None
+
+
+def has_rounds(db: Session, a: Application) -> bool:
+    return db.scalar(select(InterviewRound.id).where(InterviewRound.application_id == a.id,
+                                                     InterviewRound.status != "cancelled").limit(1)) is not None
+
+
+def sees_ratings(db: Session, user: User) -> bool:
+    """Every rating of every round. The person in charge of a round also sees that round's."""
+    return user.user_type == "team" and (user.is_super_admin or user.id in {uid for uid, _ in _holders(db, RATING_VIEWERS)})
+
+
+def can_set_decider(db: Session, user: User, a: Application) -> bool:
+    return user.user_type == "team" and (a.coordinator_id == user.id or can_manage_hiring(db, user))
 
 
 def _interviewer(db: Session, user: User) -> bool:
@@ -142,6 +169,25 @@ def suggested_panel(db: Session, a: Application, round_no: int) -> list[int]:
     return list(dict.fromkeys(i for i in ids if i))
 
 
+def default_deciders(db: Session, round_no: int) -> list[int]:
+    """Who is in charge of pass or fail when nobody is chosen: the first of these on the panel."""
+    first, second = ROUND_PANELS[round_no]
+    ids = [uid for uid, _ in _holders(db, (first,))]
+    if round_no == 2 and not ids:
+        ids = list(db.scalars(select(User.id).where(User.is_super_admin, User.status.in_(LIVE_USER)).order_by(User.id)))
+    return list(dict.fromkeys(ids + [uid for uid, _ in _holders(db, (second,))]))
+
+
+def _default_decider(db: Session, round_no: int, panel: list[int]) -> int | None:
+    return next((uid for uid in default_deciders(db, round_no) if uid in panel), None)
+
+
+def decider_of(db: Session, r: InterviewRound) -> int | None:
+    if r.decider_id:
+        return r.decider_id
+    return r.decided_by or _default_decider(db, r.round, r.panel)       # a round from before anyone was put in charge
+
+
 # ---------------------------------------------------------------- views
 
 def _live_rounds(db: Session, ids: list[int]) -> dict[int, list[InterviewRound]]:
@@ -158,22 +204,46 @@ def round_briefs(db: Session, ids: list[int]) -> dict[int, list[dict]]:
             for i, rs in _live_rounds(db, ids).items()}
 
 
-def _round_view(r: InterviewRound, people: dict, role_of: dict) -> dict:
-    return {"id": r.id, "round": r.round, "status": r.status, "starts_at": r.starts_at, "ends_at": r.ends_at, "place": r.place,
-            "result_note": r.result_note,
-            "panel": [{**people[p], "role": role_of.get(p) or None} for p in r.panel if p in people],
-            "scheduled_by": people.get(r.scheduled_by), "decided_by": people.get(r.decided_by)}
+def _round_views(db: Session, user: User, rows: list[tuple[InterviewRound, Application]]) -> list[dict]:
+    """Rounds as this person may see them: ratings they may not see are left out here, not in the browser."""
+    given: dict[int, list[RoundRating]] = {r.id: [] for r, _ in rows}
+    if rows:
+        for x in db.scalars(select(RoundRating).where(RoundRating.round_id.in_(given)).order_by(RoundRating.id)):
+            given[x.round_id].append(x)
+    deciders = {r.id: decider_of(db, r) for r, _ in rows}
+    ids = {p for r, _ in rows for p in (*r.panel, r.scheduled_by, r.decided_by, deciders[r.id])}
+    ids |= {x.user_id for xs in given.values() for x in xs}
+    people, role_of = people_by_id(db, ids), roles(db, ids)
+    sees_all_ratings, manages = sees_ratings(db, user), can_manage_hiring(db, user)
+
+    def person(uid: int) -> dict:
+        return {**people[uid], "role": role_of.get(uid) or None}
+
+    out = []
+    for r, a in rows:
+        xs, decider, live = given[r.id], deciders[r.id], r.status == "scheduled"
+        shown = sees_all_ratings or user.id == decider
+        mine = next((x for x in xs if x.user_id == user.id), None)
+        out.append({
+            "id": r.id, "round": r.round, "status": r.status, "starts_at": r.starts_at, "ends_at": r.ends_at, "place": r.place,
+            "result_note": r.result_note, "panel": [person(p) for p in r.panel if p in people],
+            "scheduled_by": people.get(r.scheduled_by), "decided_by": people.get(r.decided_by), "decider": people.get(decider),
+            "rated_by": [x.user_id for x in xs if x.user_id in r.panel],
+            "my_rating": {"rating": mine.rating, "remarks": mine.remarks} if mine else None,
+            "ratings": [{"person": person(x.user_id), "rating": x.rating, "remarks": x.remarks, "at": x.updated_at}
+                        for x in xs] if shown else None,
+            "average": round(sum(x.rating for x in xs) / len(xs), 1) if shown and xs else None,
+            "can_rate": live and user.id in r.panel, "can_decide": live and user.id == decider,
+            "can_set_decider": live and (manages or a.coordinator_id == user.id)})
+    return out
 
 
 def detail_extras(db: Session, user: User, a: Application) -> dict:
     """What the applicant page shows about interviews."""
     rounds = _live_rounds(db, [a.id])[a.id]
-    ids = {a.coordinator_id} | {p for r in rounds for p in r.panel} | {r.scheduled_by for r in rounds} | {r.decided_by for r in rounds}
-    people, role_of = people_by_id(db, ids), roles(db, ids)
-    me_on_panel = any(user.id in r.panel for r in rounds)
-    return {"coordinator": people.get(a.coordinator_id), "interview_rounds": [_round_view(r, people, role_of) for r in rounds],
-            "can_assign_coordinator": can_assign(db, user), "can_schedule": can_schedule(db, user, a),
-            "can_decide": can_schedule(db, user, a) or me_on_panel}
+    return {"coordinator": people_by_id(db, {a.coordinator_id}).get(a.coordinator_id),
+            "interview_rounds": _round_views(db, user, [(r, a) for r in rounds]),
+            "can_assign_coordinator": can_assign(db, user), "can_schedule": can_schedule(db, user, a)}
 
 
 def planner(db: Session, user: User, application_id: int, round_no: int) -> dict:
@@ -184,7 +254,8 @@ def planner(db: Session, user: User, application_id: int, round_no: int) -> dict
     panel = list(current.panel) if current else suggested_panel(db, a, round_no)
     people, role_of = people_by_id(db, panel), roles(db, panel)
     return {"round": round_no, "panel": [{**people[p], "role": role_of.get(p) or None} for p in panel if p in people],
-            "current": _round_view(current, people_by_id(db, set(current.panel) | {current.scheduled_by}), role_of) if current else None}
+            "current": _round_views(db, user, [(current, a)])[0] if current else None,
+            "default_deciders": default_deciders(db, round_no), "can_set_decider": can_set_decider(db, user, a)}
 
 
 # ---------------------------------------------------------------- coordinators
@@ -236,9 +307,34 @@ def _clash(db: Session, people: list[int], a: Application, start: datetime, end:
 
 
 def _notify_round(db: Session, actor: User, a: Application, r: InterviewRound, kind: str, extra: dict) -> None:
-    notify(db, [*r.panel, a.coordinator_id], kind,
-           {"application_id": a.id, "name": a.full_name, "round": r.round, "at": r.starts_at.isoformat(), "place": r.place,
-            "by": actor.full_name, **extra}, actor.id)
+    payload = {"application_id": a.id, "name": a.full_name, "round": r.round, "at": r.starts_at.isoformat(), "place": r.place,
+               "by": actor.full_name, **extra}
+    notify(db, {*r.panel, a.coordinator_id} - {r.decider_id}, kind, payload, actor.id)
+    notify(db, [r.decider_id], kind, {**payload, "in_charge": True}, actor.id)
+
+
+def _choose_decider(db: Session, actor: User, a: Application, round_no: int, panel: list[int],
+                    current: InterviewRound | None, chosen: int | None) -> int:
+    """Who is in charge of the round being scheduled or moved. The Secretary and Joint Secretary may also
+    schedule, but can't use that to take charge themselves."""
+    before = decider_of(db, current) if current else None
+    default = _default_decider(db, round_no, panel)
+    if can_set_decider(db, actor, a):
+        decider = chosen or (before if before in panel else default)
+    else:
+        decider = before or default
+        if chosen and chosen != decider:
+            raise forbidden("Only the Chairperson, Vice Chairperson and the applicant's coordinator choose who is in charge.")
+        if before and before not in panel:
+            raise forbidden("Only the Chairperson, Vice Chairperson and the applicant's coordinator take the person in charge off the round.")
+        first = {uid for uid, _ in _holders(db, (ROUND_PANELS[round_no][0],))}
+        if not before and decider == actor.id and actor.id not in first:
+            raise forbidden("This would put you in charge. The Chairperson, Vice Chairperson or the applicant's coordinator needs to schedule it.")
+    if decider is None:
+        raise AppError(422, "DECIDER_REQUIRED", "Choose which interviewer decides pass or fail.")
+    if decider not in panel:
+        raise AppError(422, "DECIDER_NOT_ON_PANEL", "The person who decides pass or fail must be one of the interviewers.")
+    return decider
 
 
 def schedule_round(db: Session, actor: User, application_id: int, body: RoundIn) -> None:
@@ -260,19 +356,20 @@ def schedule_round(db: Session, actor: User, application_id: int, body: RoundIn)
     panel = list(dict.fromkeys(body.panel))
     for p in panel:
         _team_member(db, p, "interviewer")
+    decider = _choose_decider(db, actor, a, body.round, panel, current, body.decider_id)
     clash = _clash(db, panel, a, body.starts_at, body.ends_at, current.id if current else None)
     if clash:
         raise AppError(409, "CLASH", clash)
     place = body.place.strip()
     if current:
-        before = {"at": current.starts_at.isoformat(), "place": current.place, "panel": current.panel}
+        before = {"at": current.starts_at.isoformat(), "place": current.place, "panel": current.panel, "in_charge": current.decider_id}
         current.starts_at, current.ends_at, current.place, current.panel = body.starts_at, body.ends_at, place, panel
-        current.updated_at = utcnow()
+        current.decider_id, current.updated_at = decider, utcnow()
         r = current
     else:
         before = None
         r = InterviewRound(application_id=a.id, round=body.round, starts_at=body.starts_at, ends_at=body.ends_at, place=place,
-                           panel=panel, scheduled_by=actor.id)
+                           panel=panel, decider_id=decider, scheduled_by=actor.id)
         db.add(r)
         db.flush()
     a.interview_at, a.interview_place, a.updated_at = r.starts_at, place, utcnow()
@@ -283,28 +380,72 @@ def schedule_round(db: Session, actor: User, application_id: int, body: RoundIn)
                            note=" · ".join(filter(None, [f"Round {r.round} {verb} {_when(r.starts_at)}", place,
                                                          (body.note or "").strip() or None]))))
     audit.record(db, actor.id, "hiring.round", "hiring_application", a.id, before=before,
-                 after={"round": r.round, "at": r.starts_at.isoformat(), "place": place, "panel": panel})
+                 after={"round": r.round, "at": r.starts_at.isoformat(), "place": place, "panel": panel, "in_charge": decider})
     _notify_round(db, actor, a, r, "hiring.round", {"rescheduled": bool(before)})
     db.commit()
 
 
 def _round(db: Session, round_id: int) -> tuple[InterviewRound, Application]:
-    r = db.get(InterviewRound, round_id)
+    r = db.get(InterviewRound, round_id, with_for_update=True)      # a rating and the decision never cross
     if r is None or r.status == "cancelled":
         raise not_found("Interview")
     return r, _application(db, r.application_id)
 
 
+def rate_round(db: Session, actor: User, round_id: int, body: RoundRatingIn) -> int:
+    r, a = _round(db, round_id)
+    if actor.id not in r.panel:
+        raise forbidden("Only this round's interviewers rate it.")
+    if r.status != "scheduled":
+        raise AppError(409, "ALREADY_DECIDED", "This round has been decided, so its ratings can't change.")
+    remarks = body.remarks.strip()
+    if len(remarks) < 2:
+        raise AppError(422, "REMARKS_REQUIRED", "Write your remarks along with the rating.")
+    rated = set(db.scalars(select(RoundRating.user_id).where(RoundRating.round_id == r.id)))
+    values = {"rating": body.rating, "remarks": remarks, "updated_at": utcnow()}
+    db.execute(insert(RoundRating).values(round_id=r.id, user_id=actor.id, **values)
+               .on_conflict_do_update(constraint="hiring_round_ratings_one_each", set_=values))
+    audit.record(db, actor.id, "hiring.rating", "hiring_application", a.id, after={"round": r.round})   # not the rating itself
+    if actor.id not in rated and set(r.panel) <= rated | {actor.id}:
+        notify(db, [decider_of(db, r)], "hiring.round_rated",
+               {"application_id": a.id, "name": a.full_name, "round": r.round, "by": actor.full_name}, actor.id)
+    db.commit()
+    return a.id
+
+
+def set_decider(db: Session, actor: User, round_id: int, user_id: int) -> int:
+    r, a = _round(db, round_id)
+    if not can_set_decider(db, actor, a):
+        raise forbidden("Only the Chairperson, Vice Chairperson and the applicant's coordinator choose who is in charge.")
+    if r.status != "scheduled":
+        raise AppError(409, "ALREADY_DECIDED", "This round has already been decided.")
+    if user_id not in r.panel:
+        raise AppError(422, "DECIDER_NOT_ON_PANEL", "The person who decides pass or fail must be one of the interviewers.")
+    person, before = _team_member(db, user_id, "person in charge"), decider_of(db, r)
+    r.decider_id = person.id
+    if person.id != before:
+        r.updated_at = utcnow()
+        db.add(ApplicationNote(application_id=a.id, kind="round", by=actor.id,
+                               note=f"{person.full_name} is in charge of round {r.round}"))
+        audit.record(db, actor.id, "hiring.round_charge", "hiring_application", a.id,
+                     before={"round": r.round, "in_charge": before}, after={"round": r.round, "in_charge": person.id})
+        notify(db, [person.id], "hiring.round_charge",
+               {"application_id": a.id, "name": a.full_name, "round": r.round, "by": actor.full_name}, actor.id)
+    db.commit()
+    return a.id
+
+
 def decide_round(db: Session, actor: User, round_id: int, body: RoundResultIn) -> int:
     r, a = _round(db, round_id)
-    if not (can_schedule(db, actor, a) or actor.id in r.panel):
-        raise forbidden("The interviewers, the coordinator and the leaders record how a round went.")
+    if actor.id != decider_of(db, r):
+        raise forbidden("Only the person in charge of this round passes or fails the applicant.")
     if a.status == "hired":
         raise AppError(409, "INVALID_STATE", f"{a.full_name} has already been hired.")
     later = db.scalar(select(InterviewRound.id).where(InterviewRound.application_id == a.id, InterviewRound.round > r.round,
                                                       InterviewRound.status != "cancelled"))
     if later:
         raise AppError(409, "ALREADY_DECIDED", "The next round is already on the schedule. Cancel it first.")
+    r.decider_id = actor.id
     r.status, r.result_note, r.decided_by, r.updated_at = body.result, (body.note or "").strip() or None, actor.id, utcnow()
     if body.result == "failed":
         a.status = "rejected"
@@ -357,11 +498,11 @@ def schedule(db: Session, user: User, start: datetime, end: datetime) -> list[di
                       .where(InterviewRound.status != "cancelled", HiringDrive.deleted_at.is_(None),
                              InterviewRound.starts_at < end, InterviewRound.ends_at > start)
                       .order_by(InterviewRound.starts_at)).all()
-    ids = {p for r, _, _ in rows for p in r.panel} | {a.coordinator_id for _, a, _ in rows}
-    people, role_of = people_by_id(db, ids), roles(db, ids)
-    return [{**_round_view(r, people, role_of), "application_id": a.id, "name": a.full_name, "uid": a.uid, "phone": a.phone,
+    people = people_by_id(db, {a.coordinator_id for _, a, _ in rows})
+    views = _round_views(db, user, [(r, a) for r, a, _ in rows])
+    return [{**view, "application_id": a.id, "name": a.full_name, "uid": a.uid, "phone": a.phone,
              "positions": a.positions, "drive_title": title, "coordinator": people.get(a.coordinator_id)}
-            for r, a, title in rows]
+            for view, (_, a, title) in zip(views, rows)]
 
 
 # ---------------------------------------------------------------- free time

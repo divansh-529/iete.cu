@@ -8,6 +8,7 @@ import { FormModal } from "../org/modals";
 import { PersonPicker } from "../org/PersonPicker";
 import { initials, Stars } from "./DrivePage";
 import { useHiringAccess } from "./HiringPage";
+import { DeciderModal, missingRatings, RatingList, RoundRatings } from "./RoundRatings";
 import { APPLICANT_STATUS, ROUND_PANEL } from "./status";
 import { dayText, timeText } from "./TimeGrid";
 
@@ -108,11 +109,13 @@ export function ApplicantPage() {
               <Alert tone="green">Hired. Their account is in <Link to="/app/recruitment" className="font-semibold underline">Recruitment</Link>, waiting for approval as usual.</Alert>
             ) : (
               <div className="space-y-2">
-                {p.status === "applied" && <Button className="w-full" onClick={() => move("shortlisted")}>Shortlist</Button>}
-                {p.status !== "selected" && p.status !== "rejected" && <Button className="w-full" variant={p.status === "interview" ? "primary" : "secondary"} onClick={() => move("selected")}>Select</Button>}
+                {p.status === "applied" && p.can_change_status && <Button className="w-full" onClick={() => move("shortlisted")}>Shortlist</Button>}
+                {p.can_select && p.status !== "selected" && p.status !== "rejected" && <Button className="w-full" variant={p.status === "interview" ? "primary" : "secondary"} onClick={() => move("selected")}>Select</Button>}
                 {p.can_hire && <Button className="w-full" onClick={() => setModal("hire")}>Hire into a department</Button>}
                 {p.status === "selected" && !p.can_hire && <p className="text-xs text-slate-500">A department Lead or a leader hires selected applicants.</p>}
-                {p.status !== "rejected"
+                {!p.can_change_status
+                  ? p.status !== "selected" && <p className="text-sm text-slate-500">{p.status === "rejected" ? "Only the Chairperson or Vice Chairperson can reconsider this." : "The person in charge of each interview round passes or fails them."}</p>
+                  : p.status !== "rejected"
                   ? <Button className="w-full" variant="ghost" onClick={() => setModal("reject")}>Not selected</Button>
                   : <Button className="w-full" variant="secondary" onClick={() => move("shortlisted")}>Reconsider (back to shortlist)</Button>}
               </div>
@@ -202,7 +205,7 @@ function Reviews({ applicant, onSaved }: { applicant: ApplicantDetail; onSaved: 
     }
   }
   return (
-    <Card title={`Reviews${reviews.length ? ` (${reviews.length})` : ""}`}>
+    <Card title={`Application reviews${reviews.length ? ` (${reviews.length})` : ""}`}>
       <ul className="space-y-4">
         {reviews.map((r) => (
           <li key={r.id} className="rounded-lg bg-slate-50 p-3">
@@ -224,7 +227,7 @@ function Reviews({ applicant, onSaved }: { applicant: ApplicantDetail; onSaved: 
           ))}
           <span className="ml-2 text-xs text-slate-500">{rating ? `${rating} of 5` : "Rating (optional)"}</span>
         </div>
-        <Textarea placeholder="Your review: how did the interview go, what stood out?" value={note} maxLength={2000} onChange={(e) => setNote(e.target.value)} />
+        <Textarea placeholder="Your review of the application. The whole hiring team sees it." value={note} maxLength={2000} onChange={(e) => setNote(e.target.value)} />
         <div className="flex justify-end"><Button onClick={submit} disabled={busy || note.trim().length < 2}>Add review</Button></div>
       </div>
     </Card>
@@ -281,6 +284,7 @@ function HireModal({ applicant, onClose, onSaved }: { applicant: ApplicantDetail
 function Interviews({ applicant: p, onSaved, onCoordinator }: { applicant: ApplicantDetail; onSaved: (d: ApplicantDetail) => void; onCoordinator: () => void }) {
   const [error, setError] = useState<string | null>(null);
   const [deciding, setDeciding] = useState<{ round: InterviewRound; result: "passed" | "failed" } | null>(null);
+  const [charging, setCharging] = useState<InterviewRound | null>(null);
   const r1 = p.interview_rounds.find((r) => r.round === 1);
   const r2 = p.interview_rounds.find((r) => r.round === 2);
   const closed = p.status === "hired" || p.status === "rejected";
@@ -320,11 +324,20 @@ function Interviews({ applicant: p, onSaved, onCoordinator }: { applicant: Appli
                   <div className="font-medium text-slate-800">{dayText(r.starts_at)}, {timeText(r.starts_at)} – {timeText(r.ends_at)}</div>
                   <div className="text-slate-600">{r.place}</div>
                   <div className="text-xs text-slate-500">With {r.panel.map((x) => x.full_name + (x.role ? ` (${x.role})` : "")).join(", ")}</div>
-                  {r.result_note && <div className="text-slate-700">“{r.result_note}”{r.decided_by && <span className="text-xs text-slate-400"> · {r.decided_by.full_name}</span>}</div>}
+                  {r.status === "scheduled" && (
+                    <div className="flex flex-wrap items-center gap-x-2 text-sm">
+                      <span className="text-slate-500">In charge:</span>
+                      <span className={cx("font-medium", r.decider ? "text-slate-900" : "text-amber-700")}>{r.decider?.full_name ?? "Not chosen yet"}</span>
+                      {r.can_set_decider && !closed && <button type="button" onClick={() => setCharging(r)} className="font-medium text-brand-700 hover:underline">Change</button>}
+                    </div>
+                  )}
+                  {r.status !== "scheduled" && r.decided_by && <div className="text-xs text-slate-500">{r.status === "passed" ? "Passed" : "Not passed"} by {r.decided_by.full_name}</div>}
+                  {r.result_note && <div className="text-slate-700">“{r.result_note}”</div>}
+                  {(r.status === "scheduled" || r.rated_by.length > 0 || !!r.ratings?.length) && <RoundRatings round={r} closed={closed} onSaved={onSaved} />}
                   {r.status === "scheduled" && !closed && (
                     <div className="flex flex-wrap gap-2 pt-2">
-                      {p.can_decide && <Button onClick={() => setDeciding({ round: r, result: "passed" })}>Passed ✓</Button>}
-                      {p.can_decide && <Button variant="secondary" onClick={() => setDeciding({ round: r, result: "failed" })}>Not through</Button>}
+                      {r.can_decide && <Button onClick={() => setDeciding({ round: r, result: "passed" })}>Passed ✓</Button>}
+                      {r.can_decide && <Button variant="secondary" onClick={() => setDeciding({ round: r, result: "failed" })}>Not through</Button>}
                       {p.can_schedule && <Link to={`/app/hiring/applicants/${p.id}/plan?round=${n}`} className="rounded-lg px-2 py-1.5 text-sm font-medium text-brand-700 hover:bg-brand-50">Move</Link>}
                       {p.can_schedule && <button type="button" onClick={() => cancel(r)} className="rounded-lg px-2 py-1.5 text-sm font-medium text-red-600 hover:bg-red-50">Cancel</button>}
                     </div>
@@ -341,6 +354,7 @@ function Interviews({ applicant: p, onSaved, onCoordinator }: { applicant: Appli
           );
         })}
       </ol>
+      {charging && <DeciderModal round={charging} onClose={() => setCharging(null)} onSaved={onSaved} />}
       {deciding && <DecideModal applicant={p} {...deciding} onClose={() => setDeciding(null)} onSaved={onSaved} />}
     </Card>
   );
@@ -351,6 +365,7 @@ function DecideModal({ applicant, round, result, onClose, onSaved }: {
 }) {
   const [note, setNote] = useState("");
   const first = applicant.full_name.split(" ")[0];
+  const missing = missingRatings(round);
   const outcome = result === "failed" ? `${first} is marked not selected.`
     : round.round === 1 ? `${first} goes on to round 2 with the Chairperson and Vice Chairperson, and the coordinator plans it.`
     : `${first} is selected, ready to be hired into a department.`;
@@ -359,7 +374,14 @@ function DecideModal({ applicant, round, result, onClose, onSaved }: {
                submitLabel={result === "passed" ? "Passed" : "Not through"} danger={result === "failed"} onClose={onClose}
                onSubmit={async () => onSaved(await api<ApplicantDetail>(`/hiring/rounds/${round.id}/result`, { method: "POST", body: { result, note: note || null } }))}>
       <p className="text-sm text-slate-600">{outcome}</p>
-      <Field label="How it went (optional, only the team sees it)"><Textarea maxLength={1000} value={note} onChange={(e) => setNote(e.target.value)} /></Field>
+      {missing.length > 0 && <Alert tone="amber">No rating yet from {missing.map((x) => x.full_name).join(", ")}. Once you decide, they can't add one.</Alert>}
+      {!!round.ratings?.length && (
+        <div className="max-h-64 space-y-2 overflow-y-auto rounded-lg bg-slate-50 p-3">
+          <div className="text-sm font-medium text-slate-900">Average {round.average}/10</div>
+          <RatingList round={round} />
+        </div>
+      )}
+      <Field label="Note on the decision (optional, the whole hiring team sees it)"><Textarea maxLength={1000} value={note} onChange={(e) => setNote(e.target.value)} /></Field>
     </FormModal>
   );
 }

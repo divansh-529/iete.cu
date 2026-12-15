@@ -28,7 +28,7 @@ export function InterviewsPage() {
       {acc.can_review && <Link to="/app/hiring" className="text-sm text-brand-700 hover:underline">← Hiring forms</Link>}
       <div className="mt-2">
         <PageHeader title="Interviews"
-                    subtitle="Round 1: the team Lead, Secretary and Joint Secretary. Round 2: the Chairperson and Vice Chairperson. Each applicant's coordinator finds a time that suits everyone." />
+                    subtitle="Round 1: the team Lead, Secretary and Joint Secretary. Round 2: the Chairperson and Vice Chairperson. Everyone rates out of 10, and the person in charge passes or fails. Each applicant's coordinator finds a time that suits everyone." />
       </div>
       <Tabs tabs={tabs} value={tab} onChange={(t) => setParams({ tab: t })} />
       {tab === "mine" ? <MyApplicants /> : tab === "schedule" ? <Schedule /> : <MyFreeTime />}
@@ -135,11 +135,12 @@ function Schedule() {
                           <Link to={`/app/hiring/applicants/${r.application_id}`} className="font-semibold text-slate-900 hover:text-brand-700">{r.name}</Link>
                           <Badge tone={r.round === 2 ? "violet" : "blue"}>Round {r.round}</Badge>
                           {r.status !== "scheduled" && <Badge tone={r.status === "passed" ? "green" : "red"}>{r.status === "passed" ? "Passed" : "Not through"}</Badge>}
-                          {mine && <Badge tone="amber">You interview</Badge>}
+                          {r.can_rate && !r.my_rating ? <Badge tone="amber">Your rating needed</Badge> : mine && <Badge tone="amber">You interview</Badge>}
                         </div>
                         <div className="mt-0.5 text-sm text-slate-600">{r.positions.join(", ")} · {r.place}</div>
                         <div className="mt-1 text-xs text-slate-500">
                           With {r.panel.map((p) => p.full_name + (p.role ? ` (${p.role})` : "")).join(", ")}
+                          {r.decider && <> · in charge {r.decider.full_name}</>}
                           {r.coordinator && <> · coordinator {r.coordinator.full_name}</>}
                         </div>
                       </div>

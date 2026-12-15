@@ -104,11 +104,22 @@ class ApplicationDetail(ApplicationSummary):
     interview_rounds: list["RoundOut"]
     can_assign_coordinator: bool
     can_schedule: bool              # the coordinator, and the leaders
-    can_decide: bool                # also the round's interviewers
+    can_change_status: bool         # shortlist, turn down, reconsider; only the Chair and Vice Chair once there are rounds
+    can_select: bool                # select without the rounds: the Chair and Vice Chair
 
 
 class PanelPerson(PersonRef):
     role: str | None
+
+
+class MyRating(BaseModel):
+    rating: int
+    remarks: str
+
+
+class RoundRatingOut(MyRating):
+    person: PanelPerson
+    at: datetime
 
 
 class RoundOut(BaseModel):
@@ -122,6 +133,14 @@ class RoundOut(BaseModel):
     panel: list[PanelPerson]
     scheduled_by: PersonRef | None
     decided_by: PersonRef | None
+    decider: PersonRef | None       # in charge of pass or fail
+    rated_by: list[int]             # the interviewers who have given their rating
+    my_rating: MyRating | None
+    ratings: list[RoundRatingOut] | None    # None when this person may not see them
+    average: float | None
+    can_rate: bool
+    can_decide: bool
+    can_set_decider: bool
 
 
 class ScheduledRound(RoundOut):
@@ -138,6 +157,8 @@ class PlannerOut(BaseModel):
     round: int
     panel: list[PanelPerson]        # the suggested interviewers, or those of the round already scheduled
     current: RoundOut | None
+    default_deciders: list[int]     # the first of these on the panel is in charge unless someone else is chosen
+    can_set_decider: bool
 
 
 class AssignCoordinatorIn(BaseModel):
@@ -151,12 +172,22 @@ class RoundIn(BaseModel):
     ends_at: datetime
     place: str = Field(min_length=2, max_length=200)
     panel: list[int] = Field(min_length=1, max_length=8)
+    decider_id: int | None = None   # who passes or fails; the default when empty
     note: str | None = Field(default=None, max_length=500)
 
 
 class RoundResultIn(BaseModel):
     result: Literal["passed", "failed"]
     note: str | None = Field(default=None, max_length=1000)
+
+
+class RoundRatingIn(BaseModel):
+    rating: int = Field(ge=1, le=10)
+    remarks: str = Field(max_length=2000)
+
+
+class DeciderIn(BaseModel):
+    user_id: int
 
 
 class Stretch(BaseModel):
