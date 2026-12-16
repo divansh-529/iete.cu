@@ -91,6 +91,8 @@ class InterviewRound(Base):
     id: Mapped[int] = mapped_column(BigInteger, Identity(always=True), primary_key=True)
     application_id: Mapped[int] = mapped_column(ForeignKey("hiring_applications.id"), index=True)
     round: Mapped[int] = mapped_column(SmallInteger)
+    # Students interviewed together each have their own row, sharing this key, the time and the interviewers.
+    group_key: Mapped[str | None] = mapped_column(Text, index=True)
     starts_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
     ends_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     place: Mapped[str] = mapped_column(Text)

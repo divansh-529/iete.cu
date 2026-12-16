@@ -10,7 +10,7 @@ from app.hiring import interviews, service
 from app.org import service as org_service
 from app.org.schemas import PersonRef
 from app.hiring.schemas import (AccessOut, ApplicationDetail, ApplicationSummary, ApplyIn, ApplyOut, AssignCoordinatorIn,
-                                DeciderIn, DriveIn, DriveOut, DriveStatusIn, FreeTimeIn, FreeTimeOut, HireIn, InterviewIn, MyApplicant,
+                                DeciderIn, DriveIn, DriveOut, DriveStatusIn, FreeTimeIn, FreeTimeOut, GroupIn, GroupOut, HireIn, InterviewIn, MyApplicant,
                                 PlannerOut, PublicDriveCard, PublicDriveOut, ReviewIn, RoundIn, RoundRatingIn, RoundResultIn,
                                 ScheduledRound, StatusIn)
 from app.users.models import User
@@ -20,6 +20,10 @@ public = APIRouter(prefix="/api/public/hiring", tags=["hiring"])
 
 # Who designs forms and who reviews applicants goes by the position held (see service.py), not by grants.
 _signed_in = require_in_service("org.view")
+
+
+def _ids(text: str) -> list[int]:
+    return [int(x) for x in text.split(",") if x.strip().isdigit()]
 
 
 @router.get("/access", response_model=AccessOut)
@@ -145,16 +149,52 @@ def cancel_round(round_id: int, user: User = Depends(_signed_in), db: Session = 
     return service.application_detail(db, user, interviews.cancel_round(db, user, round_id))
 
 
+@router.post("/rounds/{round_id}/sit-in", response_model=ApplicationDetail)
+def sit_in(round_id: int, user: User = Depends(_signed_in), db: Session = Depends(get_db)):
+    return service.application_detail(db, user, interviews.sit_in(db, user, round_id))
+
+
+@router.get("/group-planner", response_model=PlannerOut)
+def new_group_planner(applications: str, round: int = 1, user: User = Depends(_signed_in), db: Session = Depends(get_db)):
+    return interviews.new_group_planner(db, user, _ids(applications), 2 if round == 2 else 1)
+
+
+@router.post("/groups", response_model=GroupOut, status_code=201)
+def schedule_group(body: GroupIn, user: User = Depends(_signed_in), db: Session = Depends(get_db)):
+    return interviews.group_detail(db, user, interviews.schedule_group(db, user, body))
+
+
+@router.get("/groups/{key}", response_model=GroupOut)
+def group(key: str, user: User = Depends(_signed_in), db: Session = Depends(get_db)):
+    return interviews.group_detail(db, user, key)
+
+
+@router.get("/groups/{key}/planner", response_model=PlannerOut)
+def group_planner(key: str, user: User = Depends(_signed_in), db: Session = Depends(get_db)):
+    return interviews.group_planner(db, user, key)
+
+
+@router.put("/groups/{key}", response_model=GroupOut)
+def move_group(key: str, body: RoundIn, user: User = Depends(_signed_in), db: Session = Depends(get_db)):
+    interviews.move_group(db, user, key, body)
+    return interviews.group_detail(db, user, key)
+
+
+@router.post("/groups/{key}/cancel", status_code=204)
+def cancel_group(key: str, user: User = Depends(_signed_in), db: Session = Depends(get_db)):
+    interviews.cancel_group(db, user, key)
+    return Response(status_code=204)
+
+
 @router.get("/schedule", response_model=list[ScheduledRound])
 def schedule(start: datetime, end: datetime, user: User = Depends(_signed_in), db: Session = Depends(get_db)):
     return interviews.schedule(db, user, start, end)
 
 
 @router.get("/free-time", response_model=FreeTimeOut)
-def free_time(start: datetime, end: datetime, users: str = "", application_id: int | None = None,
+def free_time(start: datetime, end: datetime, users: str = "", applications: str = "",
               user: User = Depends(_signed_in), db: Session = Depends(get_db)):
-    ids = [int(x) for x in users.split(",") if x.strip().isdigit()]
-    return interviews.free_time(db, user, start, end, ids, application_id)
+    return interviews.free_time(db, user, start, end, _ids(users), _ids(applications))
 
 
 @router.put("/free-time/me", status_code=204)

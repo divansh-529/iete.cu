@@ -7,6 +7,7 @@ import { Alert, Badge, Button, cx, Empty, Field, formatDate, Input, PageHeader, 
 import { FormModal, ReasonModal } from "../org/modals";
 import { PersonPicker } from "../org/PersonPicker";
 import { FormBuilder } from "./FormBuilder";
+import { GroupButton } from "./GroupPage";
 import { useHiringAccess } from "./HiringPage";
 import { APPLICANT_STATUS, applyLink, DRIVE_STATUS, PIPELINE, stage } from "./status";
 
@@ -107,7 +108,7 @@ function Applicants({ drive, canAssign }: { drive: HiringDrive; canAssign: boole
   const position = params.get("position") ?? "";
   const coordinator = params.get("coordinator") ?? "";
   const [picking, setPicking] = useState(false);
-  const [chosen, setChosen] = useState<number[]>([]);
+  const [chosen, setChosen] = useState<ApplicantSummary[]>([]);
   const [assigning, setAssigning] = useState(false);
   const [q, setQ] = useState("");
   const set = (key: string, value: string) => {
@@ -145,16 +146,17 @@ function Applicants({ drive, canAssign }: { drive: HiringDrive; canAssign: boole
         </Select>
         {canAssign && (
           <Button variant={picking ? "primary" : "secondary"} className="ml-auto" onClick={() => { setPicking(!picking); setChosen([]); }}>
-            {picking ? "Done choosing" : "Assign coordinators"}
+            {picking ? "Done choosing" : "Choose applicants"}
           </Button>
         )}
       </div>
       {picking && (
         <div className="sticky top-2 z-10 mb-4 flex flex-wrap items-center gap-3 rounded-xl border border-brand-200 bg-brand-50/95 px-4 py-3 shadow-sm backdrop-blur">
           <span className="text-sm font-medium text-brand-900">{chosen.length ? `${chosen.length} chosen` : "Tap applicants to choose them"}</span>
-          <button type="button" className="text-sm text-brand-700 hover:underline" onClick={() => setChosen(rows.data?.map((r) => r.id) ?? [])}>Choose all shown</button>
+          <button type="button" className="text-sm text-brand-700 hover:underline" onClick={() => setChosen(rows.data ?? [])}>Choose all shown</button>
           {chosen.length > 0 && <button type="button" className="text-sm text-slate-500 hover:underline" onClick={() => setChosen([])}>Clear</button>}
-          <Button className="ml-auto" disabled={!chosen.length} onClick={() => setAssigning(true)}>Assign a coordinator</Button>
+          <Button variant="secondary" className="ml-auto" disabled={!chosen.length} onClick={() => setAssigning(true)}>Assign a coordinator</Button>
+          <GroupButton chosen={chosen} />
         </div>
       )}
       {rows.isLoading ? <Spinner /> : rows.error ? <Alert>{errorMessage(rows.error)}</Alert> : !rows.data?.length ? (
@@ -162,12 +164,12 @@ function Applicants({ drive, canAssign }: { drive: HiringDrive; canAssign: boole
       ) : (
         <ul className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
           {rows.data.map((a) => {
-            const on = chosen.includes(a.id);
-            const s = stage(a.rounds);
+            const on = chosen.some((x) => x.id === a.id);
+            const s = stage(a.rounds, a.status);
             return (
             <li key={a.id}>
               <Link to={`/app/hiring/applicants/${a.id}`}
-                    onClick={(e) => { if (picking) { e.preventDefault(); setChosen(on ? chosen.filter((x) => x !== a.id) : [...chosen, a.id]); } }}
+                    onClick={(e) => { if (picking) { e.preventDefault(); setChosen(on ? chosen.filter((x) => x.id !== a.id) : [...chosen, a]); } }}
                     className={cx("group relative flex h-full flex-col rounded-xl border bg-white p-4 shadow-sm transition hover:-translate-y-0.5 hover:shadow-md",
                       on ? "border-brand-500 ring-2 ring-brand-500" : "border-slate-200 hover:border-brand-300")}>
                 {picking && <span className={cx("absolute -top-2 -left-2 flex size-6 items-center justify-center rounded-full border-2 text-xs font-bold",
@@ -199,7 +201,7 @@ function Applicants({ drive, canAssign }: { drive: HiringDrive; canAssign: boole
           })}
         </ul>
       )}
-      {assigning && <AssignModal ids={chosen} onClose={() => setAssigning(false)} onDone={() => { setChosen([]); setPicking(false); }} />}
+      {assigning && <AssignModal ids={chosen.map((a) => a.id)} onClose={() => setAssigning(false)} onDone={() => { setChosen([]); setPicking(false); }} />}
     </>
   );
 }

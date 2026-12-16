@@ -714,6 +714,32 @@ export interface InterviewRound extends RoundBrief {
   can_rate: boolean;
   can_decide: boolean;
   can_set_decider: boolean;
+  /** Select in round 1, with no round 2. */
+  can_select_now: boolean;
+  can_sit_in: boolean;
+  /** Shared by students interviewed together. */
+  group_key: string | null;
+  group_size: number;
+}
+
+export interface GroupStudent extends PlannerApplicant {
+  uid: string;
+  course: string;
+  year: string;
+  block: string | null;
+  status: ApplicationStatus;
+  round: InterviewRound;
+}
+
+export interface GroupInterview {
+  key: string;
+  round: 1 | 2;
+  drive_id: number;
+  drive_title: string;
+  positions: string[];
+  current: InterviewRound;
+  students: GroupStudent[];
+  can_schedule: boolean;
 }
 
 export interface ScheduledRound extends InterviewRound {
@@ -726,8 +752,19 @@ export interface ScheduledRound extends InterviewRound {
   coordinator: PersonRef | null;
 }
 
+export interface PlannerApplicant {
+  id: number;
+  full_name: string;
+  phone: string;
+  positions: string[];
+  interview_place: string | null;
+}
+
 export interface RoundPlanner {
   round: 1 | 2;
+  applicants: PlannerApplicant[];
+  positions: string[];
+  group_key: string | null;
   panel: PanelPerson[];
   current: InterviewRound | null;
   /** The first of these on the panel is in charge unless someone else is chosen. */
@@ -742,12 +779,12 @@ export interface Stretch {
 
 export interface FreeTimeOf {
   slots: Stretch[];
-  busy: (Stretch & { label: string; round_id: number })[];
+  busy: (Stretch & { label: string; round_id: number; group_key: string | null })[];
 }
 
 export interface FreeTime {
   users: Record<string, FreeTimeOf>;
-  applicant: FreeTimeOf | null;
+  applicants: Record<string, FreeTimeOf>;
 }
 
 export interface ApplicantSummary {

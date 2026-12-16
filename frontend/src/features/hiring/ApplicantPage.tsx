@@ -8,8 +8,8 @@ import { FormModal } from "../org/modals";
 import { PersonPicker } from "../org/PersonPicker";
 import { initials, Stars } from "./DrivePage";
 import { useHiringAccess } from "./HiringPage";
-import { DeciderModal, missingRatings, RatingList, RoundRatings } from "./RoundRatings";
-import { APPLICANT_STATUS, ROUND_PANEL } from "./status";
+import { DeciderModal, DecisionButtons, RoundRatings, SitInButton } from "./RoundRatings";
+import { APPLICANT_STATUS, ROUND_BADGE, ROUND_PANEL } from "./status";
 import { dayText, timeText } from "./TimeGrid";
 
 const NOTE_LABEL: Record<string, string> = { review: "reviewed", interview: "scheduled an interview", hired: "hired" };
@@ -283,13 +283,12 @@ function HireModal({ applicant, onClose, onSaved }: { applicant: ApplicantDetail
 
 function Interviews({ applicant: p, onSaved, onCoordinator }: { applicant: ApplicantDetail; onSaved: (d: ApplicantDetail) => void; onCoordinator: () => void }) {
   const [error, setError] = useState<string | null>(null);
-  const [deciding, setDeciding] = useState<{ round: InterviewRound; result: "passed" | "failed" } | null>(null);
   const [charging, setCharging] = useState<InterviewRound | null>(null);
   const r1 = p.interview_rounds.find((r) => r.round === 1);
   const r2 = p.interview_rounds.find((r) => r.round === 2);
   const closed = p.status === "hired" || p.status === "rejected";
   async function cancel(r: InterviewRound) {
-    if (!confirm(`Cancel round ${r.round} on ${dayText(r.starts_at)} at ${timeText(r.starts_at)}? The interviewers are told.`)) return;
+    if (!confirm(r.group_size > 1 ? `Take ${p.full_name} out of this group interview? Their round ${r.round} is cancelled and can be planned again.` : `Cancel round ${r.round} on ${dayText(r.starts_at)} at ${timeText(r.starts_at)}? The interviewers are told.`)) return;
     setError(null);
     try {
       onSaved(await api<ApplicantDetail>(`/hiring/rounds/${r.id}/cancel`, { method: "POST" }));
@@ -310,19 +309,20 @@ function Interviews({ applicant: p, onSaved, onCoordinator }: { applicant: Appli
       <ol className="space-y-3">
         {([1, 2] as const).map((n) => {
           const r = n === 1 ? r1 : r2;
-          const canPlan = p.can_schedule && !closed && !r && (n === 1 || r1?.status === "passed");
+          const chosen = p.status === "selected" || p.status === "hired";
+          const canPlan = p.can_schedule && !closed && !chosen && !r && (n === 1 || r1?.status === "passed");
           return (
             <li key={n} className={cx("rounded-lg border p-3", r?.status === "scheduled" ? "border-violet-200 bg-violet-50/60" : "border-slate-200")}>
               <div className="flex items-center justify-between gap-2">
                 <span className="font-semibold text-slate-900">Round {n}</span>
-                {r ? <Badge tone={r.status === "scheduled" ? "violet" : r.status === "passed" ? "green" : "red"}>
-                       {r.status === "scheduled" ? "Scheduled" : r.status === "passed" ? "Passed" : "Not through"}</Badge>
-                   : <span className="text-xs text-slate-400">{n === 2 && r1?.status !== "passed" ? "After round 1" : "Not planned"}</span>}
+                {r ? <Badge tone={ROUND_BADGE[r.status][0]}>{ROUND_BADGE[r.status][1]}</Badge>
+                   : <span className="text-xs text-slate-400">{chosen ? "Not needed" : n === 2 && r1?.status !== "passed" ? "After round 1" : "Not planned"}</span>}
               </div>
               {r ? (
                 <div className="mt-1.5 space-y-1 text-sm">
                   <div className="font-medium text-slate-800">{dayText(r.starts_at)}, {timeText(r.starts_at)} – {timeText(r.ends_at)}</div>
                   <div className="text-slate-600">{r.place}</div>
+                  {r.group_key && <Link to={`/app/hiring/groups/${r.group_key}`} className="inline-block font-medium text-brand-700 hover:underline">Group of {r.group_size}: open the group →</Link>}
                   <div className="text-xs text-slate-500">With {r.panel.map((x) => x.full_name + (x.role ? ` (${x.role})` : "")).join(", ")}</div>
                   {r.status === "scheduled" && (
                     <div className="flex flex-wrap items-center gap-x-2 text-sm">
@@ -336,10 +336,10 @@ function Interviews({ applicant: p, onSaved, onCoordinator }: { applicant: Appli
                   {(r.status === "scheduled" || r.rated_by.length > 0 || !!r.ratings?.length) && <RoundRatings round={r} closed={closed} onSaved={onSaved} />}
                   {r.status === "scheduled" && !closed && (
                     <div className="flex flex-wrap gap-2 pt-2">
-                      {r.can_decide && <Button onClick={() => setDeciding({ round: r, result: "passed" })}>Passed ✓</Button>}
-                      {r.can_decide && <Button variant="secondary" onClick={() => setDeciding({ round: r, result: "failed" })}>Not through</Button>}
-                      {p.can_schedule && <Link to={`/app/hiring/applicants/${p.id}/plan?round=${n}`} className="rounded-lg px-2 py-1.5 text-sm font-medium text-brand-700 hover:bg-brand-50">Move</Link>}
-                      {p.can_schedule && <button type="button" onClick={() => cancel(r)} className="rounded-lg px-2 py-1.5 text-sm font-medium text-red-600 hover:bg-red-50">Cancel</button>}
+                      <DecisionButtons round={r} name={p.full_name} onSaved={onSaved} />
+                      <SitInButton round={r} onSaved={onSaved} />
+                      {p.can_schedule && <Link to={r.group_key ? `/app/hiring/groups/${r.group_key}/plan` : `/app/hiring/applicants/${p.id}/plan?round=${n}`} className="rounded-lg px-2 py-1.5 text-sm font-medium text-brand-700 hover:bg-brand-50">{r.group_key ? "Move the group" : "Move"}</Link>}
+                      {p.can_schedule && <button type="button" onClick={() => cancel(r)} className="rounded-lg px-2 py-1.5 text-sm font-medium text-red-600 hover:bg-red-50">{r.group_size > 1 ? "Take out of the group" : "Cancel"}</button>}
                     </div>
                   )}
                 </div>
@@ -355,34 +355,7 @@ function Interviews({ applicant: p, onSaved, onCoordinator }: { applicant: Appli
         })}
       </ol>
       {charging && <DeciderModal round={charging} onClose={() => setCharging(null)} onSaved={onSaved} />}
-      {deciding && <DecideModal applicant={p} {...deciding} onClose={() => setDeciding(null)} onSaved={onSaved} />}
     </Card>
-  );
-}
-
-function DecideModal({ applicant, round, result, onClose, onSaved }: {
-  applicant: ApplicantDetail; round: InterviewRound; result: "passed" | "failed"; onClose: () => void; onSaved: (d: ApplicantDetail) => void;
-}) {
-  const [note, setNote] = useState("");
-  const first = applicant.full_name.split(" ")[0];
-  const missing = missingRatings(round);
-  const outcome = result === "failed" ? `${first} is marked not selected.`
-    : round.round === 1 ? `${first} goes on to round 2 with the Chairperson and Vice Chairperson, and the coordinator plans it.`
-    : `${first} is selected, ready to be hired into a department.`;
-  return (
-    <FormModal title={result === "passed" ? `${first} passed round ${round.round}` : `${first} is not through round ${round.round}`}
-               submitLabel={result === "passed" ? "Passed" : "Not through"} danger={result === "failed"} onClose={onClose}
-               onSubmit={async () => onSaved(await api<ApplicantDetail>(`/hiring/rounds/${round.id}/result`, { method: "POST", body: { result, note: note || null } }))}>
-      <p className="text-sm text-slate-600">{outcome}</p>
-      {missing.length > 0 && <Alert tone="amber">No rating yet from {missing.map((x) => x.full_name).join(", ")}. Once you decide, they can't add one.</Alert>}
-      {!!round.ratings?.length && (
-        <div className="max-h-64 space-y-2 overflow-y-auto rounded-lg bg-slate-50 p-3">
-          <div className="text-sm font-medium text-slate-900">Average {round.average}/10</div>
-          <RatingList round={round} />
-        </div>
-      )}
-      <Field label="Note on the decision (optional, the whole hiring team sees it)"><Textarea maxLength={1000} value={note} onChange={(e) => setNote(e.target.value)} /></Field>
-    </FormModal>
   );
 }
 

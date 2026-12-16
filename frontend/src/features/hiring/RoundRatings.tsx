@@ -1,8 +1,10 @@
 import { useState } from "react";
 import { api, errorMessage } from "../../api/client";
 import type { ApplicantDetail, InterviewRound, PersonRef } from "../../api/types";
+import { useAuth } from "../../auth/AuthContext";
 import { Alert, Button, cx, Field, Select, Textarea } from "../../components/ui";
 import { FormModal } from "../org/modals";
+import { dayText, timeText } from "./TimeGrid";
 
 /** The interviewers whose rating isn't in yet. */
 export function missingRatings(r: InterviewRound) {
@@ -117,5 +119,69 @@ export function DeciderSelect({ people, value, onChange }: { people: (PersonRef 
       <option value="">Choose…</option>
       {people.map((p) => <option key={p.id} value={p.id}>{p.full_name}{p.role ? ` · ${p.role}` : ""}</option>)}
     </Select>
+  );
+}
+
+type Result = "passed" | "failed" | "selected";
+
+/** Pass, fail or select on the spot: shown only to the person in charge. */
+export function DecisionButtons({ round: r, name, onSaved }: { round: InterviewRound; name: string; onSaved: (d: ApplicantDetail) => void }) {
+  const [result, setResult] = useState<Result | null>(null);
+  if (!r.can_decide) return null;
+  return (
+    <>
+      <Button onClick={() => setResult("passed")}>Passed ✓</Button>
+      <Button variant="secondary" onClick={() => setResult("failed")}>Not through</Button>
+      {r.can_select_now && <Button variant="secondary" onClick={() => setResult("selected")}>Select now · no round 2</Button>}
+      {result && <DecideModal round={r} name={name} result={result} onClose={() => setResult(null)} onSaved={onSaved} />}
+    </>
+  );
+}
+
+function DecideModal({ round, name, result, onClose, onSaved }: {
+  round: InterviewRound; name: string; result: Result; onClose: () => void; onSaved: (d: ApplicantDetail) => void;
+}) {
+  const [note, setNote] = useState("");
+  const first = name.split(" ")[0];
+  const missing = missingRatings(round);
+  const title = { passed: `${first} passed round ${round.round}`, failed: `${first} is not through round ${round.round}`, selected: `Select ${first} now?` }[result];
+  const outcome = result === "failed" ? `${first} is marked not selected.`
+    : result === "passed" && round.round === 1 ? `${first} goes on to round 2 with the Chairperson and Vice Chairperson, and the coordinator plans it.`
+    : `${first} is selected, ready to be hired into a department${result === "selected" ? ", with no round 2" : ""}.`;
+  return (
+    <FormModal title={title} submitLabel={{ passed: "Passed", failed: "Not through", selected: "Select" }[result]} danger={result === "failed"} onClose={onClose}
+               onSubmit={async () => onSaved(await api<ApplicantDetail>(`/hiring/rounds/${round.id}/result`, { method: "POST", body: { result, note: note || null } }))}>
+      <p className="text-sm text-slate-600">{outcome}</p>
+      {missing.length > 0 && <Alert tone="amber">No rating yet from {missing.map((x) => x.full_name).join(", ")}. Once you decide, they can't add one.</Alert>}
+      {!!round.ratings?.length && (
+        <div className="max-h-64 space-y-2 overflow-y-auto rounded-lg bg-slate-50 p-3">
+          <div className="text-sm font-medium text-slate-900">Average {round.average}/10</div>
+          <RatingList round={round} />
+        </div>
+      )}
+      <Field label="Note on the decision (optional, the whole hiring team sees it)"><Textarea maxLength={1000} value={note} onChange={(e) => setNote(e.target.value)} /></Field>
+    </FormModal>
+  );
+}
+
+/** The Chairperson or Vice Chairperson joins round 1 as an interviewer, with its whole group. */
+export function SitInButton({ round: r, onSaved }: { round: InterviewRound; onSaved: (d: ApplicantDetail) => void }) {
+  const [open, setOpen] = useState(false);
+  const { me } = useAuth();
+  if (!r.can_sit_in) return null;
+  const joined = r.panel.some((p) => p.id === me?.user.id);
+  return (
+    <>
+      <Button variant="secondary" onClick={() => setOpen(true)}>{joined ? "Take charge" : "Sit in"}</Button>
+      {open && (
+        <FormModal title={joined ? "Take charge of this interview?" : "Sit in on this interview?"} submitLabel={joined ? "Take charge" : "Sit in"} onClose={() => setOpen(false)}
+                   onSubmit={async () => onSaved(await api<ApplicantDetail>(`/hiring/rounds/${r.id}/sit-in`, { method: "POST" }))}>
+          <p className="text-sm text-slate-600">
+            You join {r.group_size > 1 ? `the whole group of ${r.group_size}` : "as an interviewer"} on {dayText(r.starts_at)} at {timeText(r.starts_at)}. You rate, and you decide who passes
+            instead of {r.decider?.full_name ?? "the others"}. You can also select someone there and then, with no round 2. If the Chairperson is already in charge, that stays. The interviewers are told.
+          </p>
+        </FormModal>
+      )}
+    </>
   );
 }

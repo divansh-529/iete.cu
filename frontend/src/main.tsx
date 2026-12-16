@@ -19,6 +19,7 @@ import { ApplicantPage } from "./features/hiring/ApplicantPage";
 import { ApplyPage } from "./features/hiring/ApplyPage";
 import { DrivePage } from "./features/hiring/DrivePage";
 import { HiringPage } from "./features/hiring/HiringPage";
+import { GroupPage } from "./features/hiring/GroupPage";
 import { InterviewsPage } from "./features/hiring/InterviewsPage";
 import { PlanRoundPage } from "./features/hiring/PlanRoundPage";
 import { HomePage } from "./features/home/HomePage";
@@ -86,6 +87,9 @@ createRoot(document.getElementById("root")!).render(
               <Route path="recruitment" element={<RecruitmentPage />} />
               <Route path="hiring" element={<HiringPage />} />
               <Route path="hiring/interviews" element={<InterviewsPage />} />
+              <Route path="hiring/groups/plan" element={<PlanRoundPage />} />
+              <Route path="hiring/groups/:key" element={<GroupPage />} />
+              <Route path="hiring/groups/:key/plan" element={<PlanRoundPage />} />
               <Route path="hiring/:id" element={<DrivePage />} />
               <Route path="hiring/applicants/:id" element={<ApplicantPage />} />
               <Route path="hiring/applicants/:id/plan" element={<PlanRoundPage />} />

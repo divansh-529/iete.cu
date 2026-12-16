@@ -141,6 +141,10 @@ class RoundOut(BaseModel):
     can_rate: bool
     can_decide: bool
     can_set_decider: bool
+    can_select_now: bool            # select in round 1, with no round 2: the Chair or Vice Chair in charge
+    can_sit_in: bool                # the Chair or Vice Chair joins round 1 as an interviewer
+    group_key: str | None
+    group_size: int                 # 1 when interviewed alone
 
 
 class ScheduledRound(RoundOut):
@@ -153,8 +157,19 @@ class ScheduledRound(RoundOut):
     coordinator: PersonRef | None
 
 
+class PlannerApplicant(BaseModel):
+    id: int
+    full_name: str
+    phone: str
+    positions: list[str]
+    interview_place: str | None
+
+
 class PlannerOut(BaseModel):
     round: int
+    applicants: list[PlannerApplicant]
+    positions: list[str]            # applied for; in a group, the ones they share
+    group_key: str | None
     panel: list[PanelPerson]        # the suggested interviewers, or those of the round already scheduled
     current: RoundOut | None
     default_deciders: list[int]     # the first of these on the panel is in charge unless someone else is chosen
@@ -176,8 +191,32 @@ class RoundIn(BaseModel):
     note: str | None = Field(default=None, max_length=500)
 
 
+class GroupIn(RoundIn):
+    application_ids: list[int] = Field(min_length=1, max_length=50)     # 2 to 6: checked in interviews.py
+
+
+class GroupStudent(PlannerApplicant):
+    uid: str
+    course: str
+    year: str
+    block: str | None
+    status: str
+    round: RoundOut
+
+
+class GroupOut(BaseModel):
+    key: str
+    round: int
+    drive_id: int
+    drive_title: str
+    positions: list[str]
+    current: RoundOut               # the time, place, interviewers and person in charge
+    students: list[GroupStudent]
+    can_schedule: bool
+
+
 class RoundResultIn(BaseModel):
-    result: Literal["passed", "failed"]
+    result: Literal["passed", "failed", "selected"]
     note: str | None = Field(default=None, max_length=1000)
 
 
@@ -204,6 +243,7 @@ class FreeTimeIn(BaseModel):
 class BusyStretch(Stretch):
     label: str
     round_id: int
+    group_key: str | None
 
 
 class FreeTimeOf(BaseModel):
@@ -213,7 +253,7 @@ class FreeTimeOf(BaseModel):
 
 class FreeTimeOut(BaseModel):
     users: dict[str, FreeTimeOf]
-    applicant: FreeTimeOf | None
+    applicants: dict[str, FreeTimeOf]
 
 
 class MyApplicant(ApplicationSummary):

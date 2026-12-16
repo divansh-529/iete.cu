@@ -3,6 +3,10 @@ import { relativeTime } from "../../lib/time";
 import { DOCUMENT_STATUS } from "../documents/statusLabels";
 import { EVENT_STATUS } from "../events/statusLabels";
 
+/** One applicant, or the whole group they are interviewed with. */
+const who = (p: Record<string, unknown>) => (p.group ? `a group of ${p.count} (${p.name} and others)` : String(p.name));
+const interview = (p: Record<string, unknown>) => (p.group ? `/app/hiring/groups/${p.group}` : `/app/hiring/applicants/${p.application_id}`);
+
 /** The words and the link for a notification: used by the bell list and by phone notifications (sw.ts). No React here. */
 export function describe(n: Pick<AppNotification, "kind" | "payload">): { text: string; to: string } {
   const p = n.payload as Record<string, string>;
@@ -37,11 +41,12 @@ export function describe(n: Pick<AppNotification, "kind" | "payload">): { text: 
     case "transaction.reversed": return { text: `${p.by} reversed ${p.code}: “${p.reason}”`, to: `/app/finance?tab=mine&open=${p.transaction_id}` };
     case "hiring.interview": return { text: `${p.by} asked you to interview ${p.name} on ${new Date(p.at as string).toLocaleString("en-IN", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" })} at ${p.place}`, to: `/app/hiring/applicants/${p.application_id}` };
     case "hiring.coordinator": return { text: Number(p.count) > 1 ? `${p.by} made you the interview coordinator for ${p.count} applicants` : `${p.by} made you the interview coordinator for ${p.name}`, to: Number(p.count) > 1 ? "/app/hiring/interviews" : `/app/hiring/applicants/${p.application_id}` };
-    case "hiring.round": return { text: `${p.by} ${p.rescheduled ? "moved" : "scheduled"} round ${p.round} with ${p.name} to ${new Date(p.at as string).toLocaleString("en-IN", { weekday: "short", day: "numeric", month: "short", hour: "numeric", minute: "2-digit" })} at ${p.place}${p.in_charge ? ". You decide pass or fail." : ""}`, to: `/app/hiring/applicants/${p.application_id}` };
-    case "hiring.round_charge": return { text: `${p.by} put you in charge of round ${p.round} with ${p.name}: you decide pass or fail`, to: `/app/hiring/applicants/${p.application_id}` };
-    case "hiring.round_rated": return { text: `All ratings are in for ${p.name}, round ${p.round}. Your decision is next.`, to: `/app/hiring/applicants/${p.application_id}` };
-    case "hiring.round_cancelled": return { text: `${p.by} cancelled round ${p.round} with ${p.name} (${new Date(p.at as string).toLocaleString("en-IN", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" })})`, to: `/app/hiring/applicants/${p.application_id}` };
-    case "hiring.round_result": return { text: p.result === "passed" ? `${p.name} passed round ${p.round} (${p.by})${Number(p.round) === 1 ? ": plan round 2" : ""}` : `${p.name} is not through round ${p.round} (${p.by})`, to: `/app/hiring/applicants/${p.application_id}` };
+    case "hiring.round": return { text: `${p.by} ${p.rescheduled ? "moved" : "scheduled"} round ${p.round} with ${who(p)} to ${new Date(p.at as string).toLocaleString("en-IN", { weekday: "short", day: "numeric", month: "short", hour: "numeric", minute: "2-digit" })} at ${p.place}${p.in_charge ? ". You decide pass or fail." : ""}`, to: interview(p) };
+    case "hiring.round_charge": return { text: `${p.by} put you in charge of round ${p.round} with ${who(p)}: you decide pass or fail`, to: interview(p) };
+    case "hiring.round_rated": return { text: `All ratings are in for ${who(p)}, round ${p.round}. Your decision is next.`, to: interview(p) };
+    case "hiring.round_cancelled": return { text: `${p.by} cancelled round ${p.round} with ${who(p)} (${new Date(p.at as string).toLocaleString("en-IN", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" })})`, to: p.group ? "/app/hiring/interviews?tab=schedule" : interview(p) };
+    case "hiring.round_result": return { text: p.result === "selected" ? `${p.name} was selected in round ${p.round} (${p.by})` : p.result === "passed" ? `${p.name} passed round ${p.round} (${p.by})${Number(p.round) === 1 ? ": plan round 2" : ""}` : `${p.name} is not through round ${p.round} (${p.by})`, to: `/app/hiring/applicants/${p.application_id}` };
+    case "hiring.round_sit_in": return { text: `${p.by} sits in on round ${p.round} with ${who(p)}${p.in_charge ? " and decides pass or fail" : ""}`, to: interview(p) };
     case "tracker.assigned": return { text: `${p.by} asked you to carry “${p.title}” for signatures`, to: `/app/tracker/${p.document_id}` };
     case "tracker.updated": return { text: p.done ? `“${p.title}” has every signature ✓` : `“${p.title}”: ${p.step} ${({ submitted: "has it now", signed: "signed ✓", returned: "returned it with changes", rejected: "rejected it" } as Record<string, string>)[p.status as string] ?? p.status} (${p.by})`, to: `/app/tracker/${p.document_id}` };
     case "tracker.handover": return { text: `${p.by} wants to hand you “${p.title}” for the next signatures. Accept it to take over.`, to: `/app/tracker/${p.document_id}` };

@@ -2,7 +2,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router";
 import { api, errorMessage } from "../../api/client";
-import type { ApplicantDetail, FreeTime, PanelPerson, PersonRef, RoundPlanner } from "../../api/types";
+import type { FreeTime, PanelPerson, PersonRef, PlannerApplicant, RoundPlanner, Stretch } from "../../api/types";
 import { Alert, Button, Card, cx, Field, Input, Select, Spinner } from "../../components/ui";
 import { PersonPicker } from "../org/PersonPicker";
 import { DeciderSelect } from "./RoundRatings";
@@ -15,20 +15,24 @@ const LENGTHS = [20, 40, 60];
 
 /** The coordinator's planner: the applicant's free time beside each interviewer's, and where they all meet. */
 export function PlanRoundPage() {
-  const id = Number(useParams().id);
+  const { id, key } = useParams();
   const [params] = useSearchParams();
   const round = params.get("round") === "2" ? 2 : 1;
-  const a = useQuery({ queryKey: ["hiring", "applicant", id], queryFn: () => api<ApplicantDetail>(`/hiring/applications/${id}`) });
-  const plan = useQuery({ queryKey: ["hiring", "planner", id, round], queryFn: () => api<RoundPlanner>(`/hiring/applications/${id}/planner?round=${round}`) });
-  if (a.isLoading || plan.isLoading) return <Spinner />;
-  if (a.error || plan.error || !a.data || !plan.data) return <Alert>{errorMessage(a.error ?? plan.error)}</Alert>;
-  return <Planner applicant={a.data} plan={plan.data} key={`${id}-${round}`} />;
+  // One applicant, a new group (?ids=1,2,3), or a group already scheduled.
+  const url = key ? `/hiring/groups/${key}/planner` : id ? `/hiring/applications/${id}/planner?round=${round}`
+    : `/hiring/group-planner?applications=${params.get("ids") ?? ""}&round=${round}`;
+  const plan = useQuery({ queryKey: ["hiring", "planner", url], queryFn: () => api<RoundPlanner>(url), gcTime: 0 });
+  if (plan.isLoading) return <Spinner />;
+  if (!plan.data) return <Alert>{errorMessage(plan.error)}</Alert>;
+  return <Planner plan={plan.data} key={url} />;
 }
 
-function Planner({ applicant, plan }: { applicant: ApplicantDetail; plan: RoundPlanner }) {
+function Planner({ plan }: { plan: RoundPlanner }) {
   const qc = useQueryClient();
   const navigate = useNavigate();
   const current = plan.current;
+  const { applicants } = plan;
+  const single = applicants.length === 1 && !plan.group_key ? applicants[0] : null;
   const first = startOfDay(current ? new Date(current.starts_at) : new Date());
   const [weekStart, setWeekStart] = useState(first);
   const [day, setDay] = useState(first);
@@ -37,7 +41,7 @@ function Planner({ applicant, plan }: { applicant: ApplicantDetail; plan: RoundP
   const [adding, setAdding] = useState(false);
   const [pick, setPick] = useState<number | null>(current ? Math.round((new Date(current.starts_at).getTime() - cellStart(first, 0).getTime()) / (STEP * 60_000)) : null);
   const [length, setLength] = useState(current ? Math.round((new Date(current.ends_at).getTime() - new Date(current.starts_at).getTime()) / 60_000) : 20);
-  const [place, setPlace] = useState(current?.place ?? applicant.interview_place ?? "");
+  const [place, setPlace] = useState(current?.place ?? single?.interview_place ?? "");
   const [note, setNote] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -46,34 +50,37 @@ function Planner({ applicant, plan }: { applicant: ApplicantDetail; plan: RoundP
   const days = Array.from({ length: 7 }, (_, i) => addDays(weekStart, i));
   const span = dayWindow(weekStart, 7);
   const ids = panel.map((p) => p.id).join(",");
-  const freeKey = ["hiring", "free-time", applicant.id, ids, span.start];
+  const applicantIds = applicants.map((a) => a.id).join(",");
+  const freeKey = ["hiring", "free-time", applicantIds, ids, span.start];
   const free = useQuery({ queryKey: freeKey, queryFn: () => api<FreeTime>(
-    `/hiring/free-time?start=${encodeURIComponent(span.start)}&end=${encodeURIComponent(span.end)}&users=${ids}&application_id=${applicant.id}`) });
+    `/hiring/free-time?start=${encodeURIComponent(span.start)}&end=${encodeURIComponent(span.end)}&users=${ids}&applications=${applicantIds}`) });
 
-  const firstName = applicant.full_name.split(" ")[0];
+  const firstName = single ? single.full_name.split(" ")[0] : "the group";
+  // The interview being moved doesn't stand in its own way.
+  const others = <T extends Stretch & { round_id: number; group_key: string | null }>(busy: T[]) =>
+    busy.filter((b) => b.round_id !== current?.id && !(plan.group_key && b.group_key === plan.group_key));
   const cellsFor = (d: Date) => {
     const f = free.data;
-    const mine = freeCells(f?.applicant?.slots ?? [], d);
-    const mineBusy = busyCells(f?.applicant?.busy ?? [], d);
-    const people = panel.map((p) => ({ p, free: freeCells(f?.users[p.id]?.slots ?? [], d), busy: busyCells(f?.users[p.id]?.busy ?? [], d) }));
-    const match = mine.map((on, i) => on && !mineBusy[i] && people.every((x) => x.free[i] && !x.busy[i]));
-    return { mine, mineBusy, people, match };
+    const students = applicants.map((a) => ({ a, free: freeCells(f?.applicants[a.id]?.slots ?? [], d), busy: busyCells(others(f?.applicants[a.id]?.busy ?? []), d) }));
+    const people = panel.map((p) => ({ p, free: freeCells(f?.users[p.id]?.slots ?? [], d), busy: busyCells(others(f?.users[p.id]?.busy ?? []), d) }));
+    const match = Array.from({ length: CELLS }, (_, i) => [...students, ...people].every((x) => x.free[i] && !x.busy[i]));
+    return { students, people, match };
   };
   const today = useMemo(() => free.data && cellsFor(day), [free.data, day, panel]);
   const pickCells = Math.ceil(length / STEP);
 
-  async function saveApplicant(bits: boolean[]) {
+  async function saveApplicant(a: PlannerApplicant, bits: boolean[]) {
     setError(null);
     const w = dayWindow(day);
     // Show it at once; the server copy follows.
-    qc.setQueryData<FreeTime>(freeKey, (old) => old && { ...old, applicant: { busy: old.applicant?.busy ?? [],
-      slots: [...(old.applicant?.slots ?? []).filter((s) => s.end <= w.start || s.start >= w.end), ...toStretches(bits, day)] } });
+    qc.setQueryData<FreeTime>(freeKey, (old) => old && { ...old, applicants: { ...old.applicants, [a.id]: { busy: old.applicants[a.id]?.busy ?? [],
+      slots: [...(old.applicants[a.id]?.slots ?? []).filter((s) => s.end <= w.start || s.start >= w.end), ...toStretches(bits, day)] } } });
     try {
-      await api(`/hiring/applications/${applicant.id}/free-time`, { method: "PUT", body: { ...w, slots: toStretches(bits, day) } });
+      await api(`/hiring/applications/${a.id}/free-time`, { method: "PUT", body: { ...w, slots: toStretches(bits, day) } });
     } catch (e) {
       setError(errorMessage(e));
     }
-    qc.invalidateQueries({ queryKey: ["hiring", "free-time", applicant.id] });
+    qc.invalidateQueries({ queryKey: ["hiring", "free-time"] });
   }
 
   async function schedule() {
@@ -84,39 +91,60 @@ function Planner({ applicant, plan }: { applicant: ApplicantDetail; plan: RoundP
     setError(null);
     const start = cellStart(day, pick);
     try {
-      await api(`/hiring/applications/${applicant.id}/rounds`, { method: "POST", body: {
+      const url = single ? `/hiring/applications/${single.id}/rounds` : plan.group_key ? `/hiring/groups/${plan.group_key}` : "/hiring/groups";
+      const saved = await api<{ key?: string }>(url, { method: plan.group_key ? "PUT" : "POST", body: {
+        ...(!single && !plan.group_key && { application_ids: applicants.map((a) => a.id) }),
         round: plan.round, starts_at: start.toISOString(), ends_at: new Date(start.getTime() + length * 60_000).toISOString(),
         place, panel: panel.map((p) => p.id), decider_id: plan.can_set_decider ? decider?.id : null, note: note || null } });
-      qc.invalidateQueries({ queryKey: ["hiring"] });
-      navigate(`/app/hiring/applicants/${applicant.id}`);
+      navigate(single ? `/app/hiring/applicants/${single.id}` : `/app/hiring/groups/${saved.key}`);
+      qc.invalidateQueries({ queryKey: ["hiring"], predicate: (q) => q.queryKey[1] !== "planner" });
     } catch (e) {
       setError(errorMessage(e));
       setBusy(false);
     }
   }
 
-  const warnings = today && pick != null ? [
-    ...Array.from({ length: pickCells }, (_, k) => pick + k).flatMap((i) => [
-      i >= CELLS ? "The interview runs past 9 pm." : null,
-      !today.mine[i] ? `${firstName} hasn't said they're free then.` : null,
-      today.mineBusy[i] ? `${firstName} has another round then.` : null,
-      ...today.people.map((x) => x.busy[i] ? `${x.p.full_name} has another interview then.` : !x.free[i] ? `${x.p.full_name} hasn't marked this time free.` : null),
-    ]),
-  ].filter((w, i, all): w is string => !!w && all.indexOf(w) === i) : [];
+  const cells = pick == null ? [] : Array.from({ length: pickCells }, (_, k) => pick + k);
+  const everyone = today ? [...today.students.map((x) => ({ ...x, name: x.a.full_name })), ...today.people.map((x) => ({ ...x, name: x.p.full_name }))] : [];
+  const clashing = everyone.filter((x) => cells.some((i) => x.busy[i])).map((x) => x.name);
+  const unmarked = everyone.filter((x) => !clashing.includes(x.name) && cells.some((i) => !x.free[i])).map((x) => x.name);
+  const warnings = [
+    cells.some((i) => i >= CELLS) && "The interview runs past 9 pm.",
+    clashing.length > 0 && `In another interview then: ${clashing.join(", ")}.`,
+    unmarked.length > 0 && `Not marked as free then: ${unmarked.join(", ")}. Check with them first.`,
+  ].filter((w): w is string => !!w);
 
   return (
     <>
-      <Link to={`/app/hiring/applicants/${applicant.id}`} className="text-sm text-brand-700 hover:underline">← {applicant.full_name}</Link>
+      <Link to={single ? `/app/hiring/applicants/${single.id}` : plan.group_key ? `/app/hiring/groups/${plan.group_key}` : "/app/hiring/interviews"} className="text-sm text-brand-700 hover:underline">
+        ← {single ? single.full_name : plan.group_key ? "The group" : "Interviews"}
+      </Link>
       <div className="mt-2 mb-5 flex flex-wrap items-end justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-semibold text-slate-900">{current ? "Move" : "Plan"} round {plan.round} · {applicant.full_name}</h1>
+          <h1 className="text-2xl font-semibold text-slate-900">{current ? "Move" : "Plan"} round {plan.round} · {single ? single.full_name : `group of ${applicants.length}`}</h1>
           <p className="mt-1 text-sm text-slate-500">
-            Round {plan.round} is with {ROUND_PANEL[plan.round]}. Mark when {firstName} is free (call them on{" "}
-            <a href={`tel:+91${applicant.phone}`} className="font-medium text-brand-700">{applicant.phone}</a>), then tap a blue time where everyone meets.
+            Round {plan.round} is with {ROUND_PANEL[plan.round]}. {single
+              ? <>Mark when {firstName} is free (call them on <a href={`tel:+91${single.phone}`} className="font-medium text-brand-700">{single.phone}</a>), then tap a blue time where everyone meets.</>
+              : <>Everyone is interviewed together{plan.positions.length > 0 && ` for ${plan.positions.join(" or ")}`}. Tap any time; mark when each student is free if you want the portal to find one.</>}
           </p>
         </div>
       </div>
 
+      {!single && (
+        <Card title={`Students (${applicants.length})`} className="mb-5">
+          <ul className="grid gap-x-6 gap-y-2 text-sm sm:grid-cols-2 lg:grid-cols-3">
+            {applicants.map((a) => (
+              <li key={a.id} className="flex items-center justify-between gap-3">
+                <span className="truncate font-medium text-slate-900">{a.full_name}</span>
+                <span className="flex shrink-0 gap-3">
+                  <a href={`tel:+91${a.phone}`} className="font-medium text-brand-700 hover:underline">Call</a>
+                  <a href={`https://wa.me/91${a.phone}`} target="_blank" rel="noopener noreferrer" className="font-medium text-emerald-700 hover:underline">WhatsApp</a>
+                </span>
+              </li>
+            ))}
+          </ul>
+        </Card>
+      )}
       <Card title="Interviewers">
         <div className="flex flex-wrap items-center gap-2">
           {panel.map((p) => (
@@ -129,7 +157,7 @@ function Planner({ applicant, plan }: { applicant: ApplicantDetail; plan: RoundP
           {!adding && <Button variant="ghost" onClick={() => setAdding(true)}>+ Add someone</Button>}
         </div>
         {plan.round === 1 && !panel.some((p) => p.role?.toLowerCase().includes("lead")) && (
-          <p className="mt-2 text-xs text-amber-700">No team Lead matched “{applicant.positions.join(", ") || "the position"}”. Add the Lead of the team {firstName} applied for.</p>
+          <p className="mt-2 text-xs text-amber-700">No team Lead matched “{plan.positions.join(", ") || "the position"}”. Add the Lead of the team they applied for.</p>
         )}
         {adding && (
           <div className="mt-3 max-w-md">
@@ -177,8 +205,8 @@ function Planner({ applicant, plan }: { applicant: ApplicantDetail; plan: RoundP
 
         {!today ? <Spinner /> : (
           <TimeGrid pick={pick} pickLength={pickCells} onPick={setPick} rows={[
-            { key: "applicant", label: applicant.full_name, sub: "Tap or drag to mark free", tone: "applicant", editable: true,
-              free: today.mine, busy: today.mineBusy, onChange: saveApplicant },
+            ...today.students.map((x) => ({ key: `a${x.a.id}`, label: x.a.full_name, sub: "Tap or drag to mark free", tone: "applicant" as const, editable: true,
+              free: x.free, busy: x.busy, onChange: (bits: boolean[]) => saveApplicant(x.a, bits) })),
             ...today.people.map((x) => ({ key: `u${x.p.id}`, label: x.p.full_name, sub: x.p.role, free: x.free, busy: x.busy })),
             { key: "match", label: "Everyone free", sub: "Tap a time to choose it", tone: "match" as const, free: today.match },
           ]} />
@@ -207,7 +235,7 @@ function Planner({ applicant, plan }: { applicant: ApplicantDetail; plan: RoundP
           ? <div className="mt-4"><Alert tone="amber">{warnings.map((w) => <div key={w}>{w}</div>)}</Alert></div>
           : <div className="mt-4"><Alert tone="green">Everyone is free then ✓</Alert></div>)}
         <div className="mt-5 flex flex-wrap items-center justify-end gap-3">
-          <span className="mr-auto text-xs text-slate-500">The interviewers get a notification, and it goes on everyone's interview schedule. Tell {firstName} yourself.</span>
+          <span className="mr-auto text-xs text-slate-500">The interviewers get a notification, and it goes on everyone's interview schedule. Tell {single ? firstName : "the students"} yourself.</span>
           <Button onClick={schedule} disabled={busy || pick == null || place.trim().length < 2}>
             {busy ? "Saving…" : current ? `Move round ${plan.round}` : `Schedule round ${plan.round}`}
           </Button>

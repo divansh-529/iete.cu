@@ -149,8 +149,8 @@ def test_coordinator_two_rounds_and_free_time(make_client, org):
                         json={**window, "slots": [{"start": "2027-01-10T11:00:00+05:30", "end": "2027-01-10T13:00:00+05:30"}]})
     assert r.status_code == 204, r.text
     free = coordinator.get(f"/api/hiring/free-time?start=2027-01-10T00:00:00%2B05:30&end=2027-01-11T00:00:00%2B05:30"
-                           f"&users={org.secretary.id},{org.ops_lead.id}&application_id={lavish['id']}").json()
-    assert len(free["users"][str(org.secretary.id)]["slots"]) == 1 and len(free["applicant"]["slots"]) == 1
+                           f"&users={org.secretary.id},{org.ops_lead.id}&applications={lavish['id']}").json()
+    assert len(free["users"][str(org.secretary.id)]["slots"]) == 1 and len(free["applicants"][str(lavish["id"])]["slots"]) == 1
     assert free["users"][str(org.ops_lead.id)]["slots"] == []
 
     at = {"starts_at": "2027-01-10T11:00:00+05:30", "ends_at": "2027-01-10T11:30:00+05:30", "place": "C1 Seminar Hall"}
@@ -310,3 +310,149 @@ def test_an_interviewer_without_a_position_can_open_and_rate(make_client, org):
     assert r.status_code == 200, r.text
     r = member.put(f"/api/hiring/rounds/{r.json()['interview_rounds'][0]['id']}/rating", json={"rating": 5, "remarks": "Fine"})
     assert r.status_code == 200 and r.json()["interview_rounds"][0]["my_rating"] == {"rating": 5, "remarks": "Fine"}
+
+
+def _apply_many(drive, names, positions):
+    for i, name in enumerate(names):
+        r = Client(app).post(f"/api/public/hiring/{drive['slug']}/apply", json={
+            **APPLY, "full_name": name, "uid": f"23BCS{name.upper()}", "email": f"{name.lower()}@gmail.com", "positions": positions})
+        assert r.status_code == 201, r.text
+
+
+def _ids_by_name(client, drive):
+    return {a["full_name"]: a["id"] for a in client.get(f"/api/hiring/drives/{drive['id']}/applications").json()}
+
+
+SLOT = {"round": 1, "starts_at": "2027-01-10T11:00:00+05:30", "ends_at": "2027-01-10T11:20:00+05:30", "place": "C1 Seminar Hall"}
+
+
+def test_group_interview(make_client, org, db):
+    js_user = _joint_secretary(db, org)
+    chair, vc, secretary, js, lead, coordinator = (login(make_client, u) for u in (
+        org.chair, org.vc, org.secretary, js_user, org.ops_lead, org.ops_member))
+    drive = _open_form(chair)
+    _apply_many(drive, ["Asha", "Bilal", "Chetan", "Divya", "Esha", "Farhan"], ["Graphic Designer", "Technical Team"])
+    _apply_many(drive, ["Gauri", "Harsh"], ["Graphic Designer"])
+    _apply_many(drive, ["Ishan"], ["Technical Team"])
+    ids = _ids_by_name(chair, drive)
+    six = [ids[n] for n in ("Asha", "Bilal", "Chetan", "Divya", "Esha", "Farhan")]
+    chair.post("/api/hiring/coordinators", json={"application_ids": [*six, ids["Gauri"], ids["Ishan"]], "coordinator_id": org.ops_member.id})
+    body = {**SLOT, "panel": [org.ops_lead.id, org.secretary.id]}
+
+    def group(client, **extra):
+        return client.post("/api/hiring/groups", json={**body, "application_ids": six, **extra})
+
+    # Who can be in a group together; nothing is saved when someone can't.
+    assert group(coordinator, application_ids=[*six, ids["Gauri"]]).json()["error"]["code"] == "GROUP_SIZE"
+    assert group(coordinator, application_ids=six[:1]).json()["error"]["code"] == "GROUP_SIZE"
+    assert group(coordinator, application_ids=[six[0], ids["Gauri"], ids["Ishan"]]).json()["error"]["code"] == "DIFFERENT_POSITIONS"
+    assert group(coordinator, application_ids=[six[0], ids["Harsh"]]).status_code == 403          # not their applicant
+    assert group(lead).status_code == 403
+    other = _open_form(chair)
+    _apply_many(other, ["Asha"], ["Graphic Designer"])
+    assert group(chair, application_ids=[six[0], _ids_by_name(chair, other)["Asha"]]).json()["error"]["code"] == "DIFFERENT_FORMS"
+    assert group(coordinator, round=2).json()["error"]["code"] == "ROUND_ONE_FIRST"
+    assert chair.get(f"/api/hiring/applications/{six[0]}").json()["interview_rounds"] == []
+
+    plan = coordinator.get(f"/api/hiring/group-planner?applications={','.join(map(str, six))}&round=1").json()
+    assert len(plan["applicants"]) == 6 and plan["positions"] == ["Graphic Designer", "Technical Team"]
+    r = group(coordinator)
+    assert r.status_code == 201, r.text
+    g, key = r.json(), r.json()["key"]
+    url = f"/api/hiring/groups/{key}"
+    assert len(g["students"]) == 6 and g["current"]["decider"]["id"] == org.secretary.id and g["current"]["group_size"] == 6
+    told = notifications(lead, "hiring.round")
+    assert len(told) == 1 and told[0]["payload"]["count"] == 6 and told[0]["payload"]["group"] == key
+    assert group(coordinator).json()["error"]["code"] == "ALREADY_SCHEDULED"
+    free = coordinator.get(f"/api/hiring/free-time?start=2027-01-10T00:00:00%2B05:30&end=2027-01-11T00:00:00%2B05:30"
+                           f"&users={org.secretary.id}&applications={six[0]},{six[1]}").json()
+    assert len(free["users"][str(org.secretary.id)]["busy"]) == 1 and len(free["applicants"]) == 2
+
+    # Another group at the same time needs different interviewers.
+    second = {**body, "application_ids": [ids["Gauri"], ids["Harsh"]]}
+    assert chair.post("/api/hiring/groups", json={**second, "panel": [org.vc.id, org.secretary.id]}).json()["error"]["code"] == "CLASH"
+    r = chair.post("/api/hiring/groups", json={**second, "panel": [org.vc.id, js_user.id]})
+    assert r.status_code == 201 and r.json()["current"]["decider"]["id"] == org.vc.id          # sits in, so in charge
+    span = "start=2027-01-01T00:00:00%2B05:30&end=2027-01-31T00:00:00%2B05:30"
+    assert len({x["group_key"] for x in lead.get(f"/api/hiring/schedule?{span}").json()}) == 2
+
+    # Each student has their own ratings, private as before, and the person in charge is told once.
+    rounds = {x["id"]: x["round"]["id"] for x in g["students"]}
+    for i, a in enumerate(six):
+        assert lead.put(f"/api/hiring/rounds/{rounds[a]}/rating", json={"rating": i + 1, "remarks": f"LEAD-{i}"}).status_code == 200
+    assert "LEAD-3" not in js.get(url).text and "LEAD-3" not in coordinator.get(url).text
+    assert [x["round"]["average"] for x in secretary.get(url).json()["students"]] == [1, 2, 3, 4, 5, 6]
+    # Taking one student out leaves the rest.
+    assert coordinator.post(f"/api/hiring/rounds/{rounds[six[5]]}/cancel").status_code == 200
+    assert len(chair.get(url).json()["students"]) == 5
+
+    # The whole group moves and changes hands together; one student can't be moved alone.
+    later = {**body, "starts_at": "2027-01-10T12:00:00+05:30", "ends_at": "2027-01-10T12:20:00+05:30"}
+    assert coordinator.post(f"/api/hiring/applications/{six[0]}/rounds", json=later).json()["error"]["code"] == "IN_A_GROUP"
+    assert lead.put(url, json=later).status_code == 403
+    moved = coordinator.put(url, json={**later, "panel": [org.ops_lead.id, org.secretary.id, js_user.id]})
+    assert moved.status_code == 200, moved.text
+    assert len({x["round"]["starts_at"] for x in moved.json()["students"]}) == 1
+    assert coordinator.post(f"/api/hiring/rounds/{rounds[six[0]]}/decider", json={"user_id": js_user.id}).status_code == 200
+    assert {x["round"]["decider"]["id"] for x in chair.get(url).json()["students"]} == {js_user.id}
+    assert len(notifications(js, "hiring.round_charge")) == 1
+    for client in (secretary, js):
+        for a in six[:5]:
+            client.put(f"/api/hiring/rounds/{rounds[a]}/rating", json={"rating": 5, "remarks": "Fine"})
+    assert not notifications(secretary, "hiring.round_rated")                                  # the Joint Secretary finished it
+    assert secretary.post(f"/api/hiring/rounds/{rounds[six[0]]}/result", json={"result": "passed"}).status_code == 403
+    assert js.post(f"/api/hiring/rounds/{rounds[six[0]]}/result", json={"result": "passed"}).json()["status"] == "interview"
+    assert js.post(f"/api/hiring/rounds/{rounds[six[1]]}/result", json={"result": "failed"}).json()["status"] == "rejected"
+    assert js.post(f"/api/hiring/rounds/{rounds[six[2]]}/result", json={"result": "selected"}).status_code == 403
+    assert {x["id"]: x["round"]["status"] for x in js.get(url).json()["students"]} == {
+        six[0]: "passed", six[1]: "failed", six[2]: "scheduled", six[3]: "scheduled", six[4]: "scheduled"}
+
+    # Cancelling leaves those already decided.
+    assert coordinator.post(f"{url}/cancel").status_code == 204
+    assert [x["id"] for x in js.get(url).json()["students"]] == six[:2]
+    assert coordinator.post(f"{url}/cancel").json()["error"]["code"] == "ALREADY_DECIDED"
+
+
+def test_sit_in_and_select_without_round_two(make_client, org, db):
+    js_user = _joint_secretary(db, org)
+    chair, vc, secretary, js, lead = (login(make_client, u) for u in (org.chair, org.vc, org.secretary, js_user, org.ops_lead))
+    drive = _open_form(chair)
+    _apply_many(drive, ["Asha", "Bilal", "Chetan", "Divya"], ["Graphic Designer"])
+    ids = _ids_by_name(chair, drive)
+    a, b = [ids["Asha"], ids["Bilal"]], [ids["Chetan"], ids["Divya"]]
+    one = chair.post("/api/hiring/groups", json={**SLOT, "application_ids": a, "panel": [org.secretary.id, org.ops_lead.id]}).json()
+    two = chair.post("/api/hiring/groups", json={**SLOT, "application_ids": b, "panel": [js_user.id]}).json()
+    r1, r2 = one["students"][0]["round"]["id"], two["students"][0]["round"]["id"]
+
+    for client in (secretary, js, lead):
+        assert client.post(f"/api/hiring/rounds/{r1}/sit-in").status_code == 403
+        assert client.post(f"/api/hiring/rounds/{r1}/result", json={"result": "selected"}).status_code == 403
+    # The Vice Chairperson sits in on one group and the Chairperson on the other, at the same time.
+    assert vc.get(f"/api/hiring/groups/{one['key']}").json()["current"]["can_sit_in"]
+    assert vc.post(f"/api/hiring/rounds/{r1}/sit-in").status_code == 200
+    assert vc.post(f"/api/hiring/rounds/{r2}/sit-in").json()["error"]["code"] == "CLASH"
+    assert chair.post(f"/api/hiring/rounds/{r2}/sit-in").status_code == 200
+    seen = vc.get(f"/api/hiring/groups/{one['key']}").json()
+    assert all(x["round"]["decider"]["id"] == org.vc.id and x["round"]["can_select_now"] for x in seen["students"])
+    assert notifications(secretary, "hiring.round_sit_in")[0]["payload"]["in_charge"] is True
+    assert secretary.post(f"/api/hiring/rounds/{r1}/result", json={"result": "passed"}).status_code == 403
+
+    r = vc.post(f"/api/hiring/rounds/{r1}/result", json={"result": "selected"})
+    assert r.status_code == 200 and r.json()["status"] == "selected" and r.json()["interview_rounds"][0]["status"] == "passed"
+    late = {**SLOT, "round": 2, "starts_at": "2027-01-12T11:00:00+05:30", "ends_at": "2027-01-12T11:20:00+05:30", "panel": [org.chair.id]}
+    assert chair.post(f"/api/hiring/applications/{a[0]}/rounds", json=late).json()["error"]["code"] == "INVALID_STATE"
+
+    # The Vice Chairperson joins the Chairperson's interview without taking charge of it.
+    vc.post(f"/api/hiring/rounds/{one['students'][1]['round']['id']}/cancel")
+    assert vc.post(f"/api/hiring/rounds/{r2}/sit-in").status_code == 200
+    current = vc.get(f"/api/hiring/groups/{two['key']}").json()["current"]
+    assert current["decider"]["id"] == org.chair.id and org.vc.id in [p["id"] for p in current["panel"]] and not current["can_sit_in"]
+
+    # Round 2 as a group, for those who passed round 1.
+    for x in two["students"]:
+        assert chair.post(f"/api/hiring/rounds/{x['round']['id']}/result", json={"result": "passed"}).status_code == 200
+    r = chair.post("/api/hiring/groups", json={**late, "application_ids": b})
+    assert r.status_code == 201, r.text
+    rid = r.json()["students"][0]["round"]["id"]
+    assert chair.post(f"/api/hiring/rounds/{rid}/result", json={"result": "selected"}).status_code == 403       # round 2: pass does it
+    assert chair.post(f"/api/hiring/rounds/{rid}/result", json={"result": "passed"}).json()["status"] == "selected"
