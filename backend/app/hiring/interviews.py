@@ -52,7 +52,8 @@ def _when(at: datetime) -> str:
 
 def is_coordinator(db: Session, user: User) -> bool:
     return db.scalar(select(Application.id).join(HiringDrive, HiringDrive.id == Application.drive_id)
-                     .where(Application.coordinator_id == user.id, HiringDrive.deleted_at.is_(None)).limit(1)) is not None
+                     .where(Application.coordinator_id == user.id, Application.deleted_at.is_(None),
+                            HiringDrive.deleted_at.is_(None)).limit(1)) is not None
 
 
 def can_assign(db: Session, user: User) -> bool:
@@ -102,7 +103,7 @@ def _team_member(db: Session, user_id: int, what: str) -> User:
 
 def _application(db: Session, application_id: int) -> Application:
     a = db.get(Application, application_id)
-    if a is None:
+    if a is None or a.deleted_at is not None:
         raise not_found("Applicant")
     drive = db.get(HiringDrive, a.drive_id)
     if drive is None or drive.deleted_at is not None:
@@ -227,7 +228,7 @@ def _round_views(db: Session, user: User, rows: list[tuple[InterviewRound, Appli
     for key, uid in db.execute(select(InterviewRound.group_key, Application.coordinator_id)
                                .join(Application, Application.id == InterviewRound.application_id)
                                .where(InterviewRound.group_key.in_({r.group_key for r, _ in rows if r.group_key}),
-                                      InterviewRound.status != "cancelled")):
+                                      InterviewRound.status != "cancelled", Application.deleted_at.is_(None))):
         coordinators.setdefault(key, []).append(uid)
     ids = {p for r, _ in rows for p in (*r.panel, r.scheduled_by, r.decided_by, deciders[r.id])}
     ids |= {x.user_id for xs in given.values() for x in xs}
@@ -317,7 +318,7 @@ def assign_coordinator(db: Session, actor: User, body: AssignCoordinatorIn) -> N
 
 def my_applicants(db: Session, user: User) -> list[Application]:
     return list(db.scalars(select(Application).join(HiringDrive, HiringDrive.id == Application.drive_id)
-                           .where(Application.coordinator_id == user.id, HiringDrive.deleted_at.is_(None))
+                           .where(Application.coordinator_id == user.id, Application.deleted_at.is_(None), HiringDrive.deleted_at.is_(None))
                            .order_by(Application.id.desc())))
 
 
@@ -483,7 +484,8 @@ def _new_group(db: Session, actor: User, ids: list[int], round_no: int) -> list[
 
 
 def _group(db: Session, key: str) -> list[tuple[InterviewRound, Application]]:
-    rows = list(db.scalars(select(InterviewRound).where(InterviewRound.group_key == key, InterviewRound.status != "cancelled")
+    rows = list(db.scalars(select(InterviewRound).join(Application, Application.id == InterviewRound.application_id)
+                           .where(InterviewRound.group_key == key, InterviewRound.status != "cancelled", Application.deleted_at.is_(None))
                            .order_by(InterviewRound.id)))
     if not rows:
         raise not_found("Group interview")
@@ -517,6 +519,7 @@ def move_group(db: Session, actor: User, key: str, body: RoundIn) -> None:
 
 def cancel_group(db: Session, actor: User, key: str) -> None:
     _cancel(db, actor, _live_group(db, actor, key))
+    db.commit()
 
 
 def new_group_planner(db: Session, user: User, ids: list[int], round_no: int) -> dict:
@@ -662,10 +665,19 @@ def cancel_round(db: Session, actor: User, round_id: int) -> int:
     if r.status != "scheduled":
         raise AppError(409, "ALREADY_DECIDED", "This round has already been decided.")
     _cancel(db, actor, [(r, a)])
+    db.commit()
     return a.id
 
 
-def _cancel(db: Session, actor: User, pairs: list[tuple[InterviewRound, Application]]) -> None:
+def cancel_for_deleted(db: Session, actor: User, items: list[Application]) -> None:
+    """The interviews still to come of applications being deleted. The caller commits."""
+    for a in items:
+        for r in db.scalars(select(InterviewRound).where(InterviewRound.application_id == a.id, InterviewRound.status == "scheduled")
+                            .order_by(InterviewRound.id).with_for_update()):
+            _cancel(db, actor, [(r, a)], deleted=True)
+
+
+def _cancel(db: Session, actor: User, pairs: list[tuple[InterviewRound, Application]], deleted: bool = False) -> None:
     for r, a in pairs:
         r.status, r.updated_at = "cancelled", utcnow()
         if a.interview_at == r.starts_at:
@@ -674,8 +686,7 @@ def _cancel(db: Session, actor: User, pairs: list[tuple[InterviewRound, Applicat
         db.add(ApplicationNote(application_id=a.id, kind="round", by=actor.id, note=f"Round {r.round} on {_when(r.starts_at)} cancelled"))
         audit.record(db, actor.id, "hiring.round_cancel", "hiring_application", a.id,
                      before={"round": r.round, "at": r.starts_at.isoformat()})
-    _notify_round(db, actor, pairs, "hiring.round_cancelled", {})
-    db.commit()
+    _notify_round(db, actor, pairs, "hiring.round_cancelled", {"deleted": True} if deleted else {})
 
 
 # ---------------------------------------------------------------- the shared schedule
@@ -691,7 +702,7 @@ def schedule(db: Session, user: User, start: datetime, end: datetime) -> list[di
     rows = db.execute(select(InterviewRound, Application, HiringDrive.title)
                       .join(Application, Application.id == InterviewRound.application_id)
                       .join(HiringDrive, HiringDrive.id == Application.drive_id)
-                      .where(InterviewRound.status != "cancelled", HiringDrive.deleted_at.is_(None),
+                      .where(InterviewRound.status != "cancelled", HiringDrive.deleted_at.is_(None), Application.deleted_at.is_(None),
                              InterviewRound.starts_at < end, InterviewRound.ends_at > start)
                       .order_by(InterviewRound.starts_at, InterviewRound.id)).all()
     people = people_by_id(db, {a.coordinator_id for _, a, _ in rows})

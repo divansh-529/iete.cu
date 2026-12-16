@@ -681,6 +681,7 @@ export interface HiringAccess {
   can_manage: boolean;
   can_review: boolean;
   can_assign: boolean;
+  can_delete: boolean;
   is_coordinator: boolean;
 }
 

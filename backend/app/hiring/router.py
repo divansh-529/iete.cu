@@ -10,7 +10,7 @@ from app.hiring import interviews, service
 from app.org import service as org_service
 from app.org.schemas import PersonRef
 from app.hiring.schemas import (AccessOut, ApplicationDetail, ApplicationSummary, ApplyIn, ApplyOut, AssignCoordinatorIn,
-                                DeciderIn, DriveIn, DriveOut, DriveStatusIn, FreeTimeIn, FreeTimeOut, GroupIn, GroupOut, HireIn, InterviewIn, MyApplicant,
+                                DeciderIn, DeleteApplicationsIn, DriveIn, DriveOut, DriveStatusIn, FreeTimeIn, FreeTimeOut, GroupIn, GroupOut, HireIn, InterviewIn, MyApplicant,
                                 PlannerOut, PublicDriveCard, PublicDriveOut, ReviewIn, RoundIn, RoundRatingIn, RoundResultIn,
                                 ScheduledRound, StatusIn)
 from app.users.models import User
@@ -66,6 +66,12 @@ def delete(drive_id: int, user: User = Depends(_signed_in), db: Session = Depend
 def applications(drive_id: int, status: str | None = None, position: str | None = None, q: str | None = None,
                  coordinator: str | None = None, user: User = Depends(_signed_in), db: Session = Depends(get_db)):
     return service.list_applications(db, user, drive_id, status, position, q, coordinator)
+
+
+@router.post("/applications/delete", status_code=204)
+def delete_applications(body: DeleteApplicationsIn, user: User = Depends(_signed_in), db: Session = Depends(get_db)):
+    service.delete_applications(db, user, body.application_ids)
+    return Response(status_code=204)
 
 
 @router.get("/applications/{application_id}", response_model=ApplicationDetail)

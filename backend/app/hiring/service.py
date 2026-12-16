@@ -28,7 +28,7 @@ from app.hiring.schemas import ApplyIn, DriveIn, HireIn, InterviewIn, ReviewIn, 
 from app.members import service as members
 from app.members.schemas import ProposeMemberIn
 from app.notifications.service import notify
-from app.org.roster import can_manage_hiring, holds_position
+from app.org.roster import can_delete_applicants, can_manage_hiring, holds_position
 from app.org.service import people_by_id
 from app.permissions.engine import has_any
 from app.users.models import User
@@ -46,7 +46,8 @@ def _clean(text: str | None) -> str | None:
 
 def access(db: Session, user: User) -> dict:
     return {"can_manage": can_manage_hiring(db, user), "can_review": _reviewer(db, user),
-            "can_assign": interviews.can_assign(db, user), "is_coordinator": interviews.is_coordinator(db, user)}
+            "can_assign": interviews.can_assign(db, user), "can_delete": can_delete_applicants(db, user),
+            "is_coordinator": interviews.is_coordinator(db, user)}
 
 
 def _reviewer(db: Session, user: User) -> bool:
@@ -151,7 +152,7 @@ def _counts(db: Session, ids: list[int]) -> dict[int, dict[str, int]]:
     out = {i: {s: 0 for s in APPLICATION_STATUSES} | {"total": 0} for i in ids}
     if ids:
         for drive_id, status, n in db.execute(select(Application.drive_id, Application.status, func.count())
-                                               .where(Application.drive_id.in_(ids))
+                                               .where(Application.drive_id.in_(ids), Application.deleted_at.is_(None))
                                                .group_by(Application.drive_id, Application.status)):
             out[drive_id][status] = n
             out[drive_id]["total"] += n
@@ -181,7 +182,7 @@ def get_drive(db: Session, user: User, drive_id: int) -> dict:
 
 def _get_application(db: Session, user: User, application_id: int) -> Application:
     a = db.get(Application, application_id)
-    if a is None:
+    if a is None or a.deleted_at is not None:
         raise not_found("Applicant")
     # A coordinator opens the applicants they look after, and an interviewer those they interview.
     if a.coordinator_id != user.id and not interviews.on_panel(db, user, a):
@@ -218,7 +219,7 @@ def list_applications(db: Session, user: User, drive_id: int, status: str | None
                       q: str | None, coordinator: str | None = None) -> list[dict]:
     _ensure_reviewer(db, user)
     drive = _get_drive(db, drive_id)
-    stmt = select(Application).where(Application.drive_id == drive.id)
+    stmt = select(Application).where(Application.drive_id == drive.id, Application.deleted_at.is_(None))
     if status:
         stmt = stmt.where(Application.status == status)
     if position:
@@ -275,6 +276,19 @@ def review(db: Session, actor: User, application_id: int, body: ReviewIn) -> Non
     a = _get_application(db, actor, application_id)
     db.add(ApplicationNote(application_id=a.id, kind="review", rating=body.rating, note=body.note.strip(), by=actor.id))
     audit.record(db, actor.id, "hiring.review", "hiring_application", a.id, after={"rating": body.rating})
+    db.commit()
+
+
+def delete_applications(db: Session, actor: User, ids: list[int]) -> None:
+    """All of them or none. Interviews still to come are cancelled, and the student can apply again."""
+    if not can_delete_applicants(db, actor):
+        raise forbidden("Only the Chairperson deletes applications.")
+    items = [_get_application(db, actor, i) for i in sorted(set(ids))]
+    for a in items:
+        a.deleted_at = a.updated_at = utcnow()
+        audit.record(db, actor.id, "hiring.application_delete", "hiring_application", a.id,
+                     before={"name": a.full_name, "uid": a.uid, "status": a.status, "drive_id": a.drive_id})
+    interviews.cancel_for_deleted(db, actor, items)
     db.commit()
 
 
@@ -423,7 +437,7 @@ def apply(db: Session, slug: str, body: ApplyIn, ip: str | None) -> str:
         positions = []
     answers = _answers(drive, body.answers)
     phone = _phone(body.phone)
-    taken = db.scalar(select(Application.id).where(Application.drive_id == drive.id, or_(
+    taken = db.scalar(select(Application.id).where(Application.drive_id == drive.id, Application.deleted_at.is_(None), or_(
         func.lower(Application.email) == email, func.upper(Application.uid) == uid)))
     if taken:
         raise AppError(409, "ALREADY_APPLIED", "You have already applied with this email or UID. We'll be in touch.")

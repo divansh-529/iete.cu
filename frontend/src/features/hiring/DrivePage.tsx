@@ -6,6 +6,7 @@ import type { ApplicantSummary, HiringDrive, PersonRef } from "../../api/types";
 import { Alert, Badge, Button, cx, Empty, Field, formatDate, Input, PageHeader, Select, Spinner, Tabs } from "../../components/ui";
 import { FormModal, ReasonModal } from "../org/modals";
 import { PersonPicker } from "../org/PersonPicker";
+import { DeleteApplicantsModal } from "./DeleteApplicants";
 import { FormBuilder } from "./FormBuilder";
 import { GroupButton } from "./GroupPage";
 import { useHiringAccess } from "./HiringPage";
@@ -62,7 +63,7 @@ export function DrivePage() {
                       <Badge tone={DRIVE_STATUS[d.status][0]}>{DRIVE_STATUS[d.status][1]}</Badge>
                       {manage && d.status !== "open" && <Button onClick={() => setStatus("open")}>{d.status === "draft" ? "Open for applications" : "Open again"}</Button>}
                       {manage && d.status === "open" && <Button variant="secondary" onClick={() => setStatus("closed")}>Close applications</Button>}
-                      {manage && <Button variant="ghost" className="text-red-600" onClick={() => setDeleting(true)}>Delete</Button>}
+                      {manage && <Button variant="ghost" className="text-red-600" onClick={() => setDeleting(true)}>Delete this form</Button>}
                     </div>} />
       </div>
       {error && <div className="mb-4"><Alert>{error}</Alert></div>}
@@ -70,7 +71,7 @@ export function DrivePage() {
         <div className="mb-5"><Alert tone="amber">This form is a draft, so nobody can open its link yet. Check the form, then press “Open for applications”.</Alert></div>
       )}
       <Tabs tabs={tabs} value={tab} onChange={(t) => setParams({ tab: t })} />
-      {tab === "form" ? <FormBuilder drive={d} editable={manage} /> : <Applicants drive={d} canAssign={!!access.data?.can_assign} />}
+      {tab === "form" ? <FormBuilder drive={d} editable={manage} /> : <Applicants drive={d} canAssign={!!access.data?.can_assign} canDelete={!!access.data?.can_delete} />}
       {deleting && (
         <ReasonModal title="Delete this hiring form?" submitLabel="Delete" danger label="Type DELETE to confirm"
                      warning="The link stops working and the applicants are hidden. They stay in the database for the audit log."
@@ -102,7 +103,7 @@ function ShareLink({ drive }: { drive: HiringDrive }) {
   );
 }
 
-function Applicants({ drive, canAssign }: { drive: HiringDrive; canAssign: boolean }) {
+function Applicants({ drive, canAssign, canDelete }: { drive: HiringDrive; canAssign: boolean; canDelete: boolean }) {
   const [params, setParams] = useSearchParams();
   const status = params.get("status") ?? "";
   const position = params.get("position") ?? "";
@@ -110,6 +111,7 @@ function Applicants({ drive, canAssign }: { drive: HiringDrive; canAssign: boole
   const [picking, setPicking] = useState(false);
   const [chosen, setChosen] = useState<ApplicantSummary[]>([]);
   const [assigning, setAssigning] = useState(false);
+  const [deleting, setDeleting] = useState(false);
   const [q, setQ] = useState("");
   const set = (key: string, value: string) => {
     const next = new URLSearchParams(params);
@@ -155,7 +157,8 @@ function Applicants({ drive, canAssign }: { drive: HiringDrive; canAssign: boole
           <span className="text-sm font-medium text-brand-900">{chosen.length ? `${chosen.length} chosen` : "Tap applicants to choose them"}</span>
           <button type="button" className="text-sm text-brand-700 hover:underline" onClick={() => setChosen(rows.data ?? [])}>Choose all shown</button>
           {chosen.length > 0 && <button type="button" className="text-sm text-slate-500 hover:underline" onClick={() => setChosen([])}>Clear</button>}
-          <Button variant="secondary" className="ml-auto" disabled={!chosen.length} onClick={() => setAssigning(true)}>Assign a coordinator</Button>
+          {canDelete && <Button variant="ghost" className="ml-auto text-red-600" disabled={!chosen.length} onClick={() => setDeleting(true)}>Delete applications</Button>}
+          <Button variant="secondary" className={canDelete ? "" : "ml-auto"} disabled={!chosen.length} onClick={() => setAssigning(true)}>Assign a coordinator</Button>
           <GroupButton chosen={chosen} />
         </div>
       )}
@@ -201,6 +204,7 @@ function Applicants({ drive, canAssign }: { drive: HiringDrive; canAssign: boole
           })}
         </ul>
       )}
+      {deleting && <DeleteApplicantsModal people={chosen} onClose={() => setDeleting(false)} onDone={() => { setChosen([]); setPicking(false); }} />}
       {assigning && <AssignModal ids={chosen.map((a) => a.id)} onClose={() => setAssigning(false)} onDone={() => { setChosen([]); setPicking(false); }} />}
     </>
   );

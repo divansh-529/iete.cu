@@ -52,6 +52,11 @@ def can_manage_hiring(db: Session, user: User) -> bool:
     return user.is_super_admin or any(p.title in HIRING_POSITIONS for p in _held(db, user))
 
 
+def can_delete_applicants(db: Session, user: User) -> bool:
+    """The Chairperson only (the Chairperson's rule, 2026-12-16)."""
+    return user.is_super_admin or any(p.title == "Chairperson" for p in _held(db, user))
+
+
 def holds_position(db: Session, user: User) -> bool:
     """Anyone holding a position on the team, who reviews and interviews applicants."""
     return user.is_super_admin or bool(_held(db, user))

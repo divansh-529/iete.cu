@@ -1,11 +1,12 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState, type ReactNode } from "react";
-import { Link, useParams } from "react-router";
+import { Link, useNavigate, useParams } from "react-router";
 import { api, ApiError, errorMessage } from "../../api/client";
 import type { ApplicantDetail, ApplicationStatus, Department, InterviewRound, PersonRef, Position } from "../../api/types";
 import { Alert, Badge, Button, Card, cx, Field, formatDate, Input, Select, Spinner, Textarea } from "../../components/ui";
 import { FormModal } from "../org/modals";
 import { PersonPicker } from "../org/PersonPicker";
+import { DeleteApplicantsModal } from "./DeleteApplicants";
 import { initials, Stars } from "./DrivePage";
 import { useHiringAccess } from "./HiringPage";
 import { DeciderModal, DecisionButtons, RoundRatings, SitInButton } from "./RoundRatings";
@@ -18,9 +19,10 @@ const NOTE_LABEL: Record<string, string> = { review: "reviewed", interview: "sch
 export function ApplicantPage() {
   const id = Number(useParams().id);
   const qc = useQueryClient();
+  const navigate = useNavigate();
   const a = useQuery({ queryKey: ["hiring", "applicant", id], queryFn: () => api<ApplicantDetail>(`/hiring/applications/${id}`) });
   const access = useHiringAccess();
-  const [modal, setModal] = useState<"hire" | "reject" | "coordinator" | null>(null);
+  const [modal, setModal] = useState<"hire" | "reject" | "coordinator" | "delete" | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   if (a.isLoading) return <Spinner />;
@@ -142,9 +144,11 @@ export function ApplicantPage() {
               ))}
             </ol>
           </Card>
+          {access.data?.can_delete && <Button className="w-full text-red-600" variant="ghost" onClick={() => setModal("delete")}>Delete this application</Button>}
         </div>
       </div>
 
+      {modal === "delete" && <DeleteApplicantsModal people={[p]} onClose={() => setModal(null)} onDone={() => navigate(`/app/hiring/${p.drive_id}`)} />}
       {modal === "coordinator" && <CoordinatorModal applicant={p} onClose={() => setModal(null)} onSaved={() => refresh()} />}
       {modal === "hire" && <HireModal applicant={p} onClose={() => setModal(null)} onSaved={refresh} />}
       {modal === "reject" && (

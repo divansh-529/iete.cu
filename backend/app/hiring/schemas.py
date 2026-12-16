@@ -47,6 +47,7 @@ class AccessOut(BaseModel):
     can_manage: bool                # design forms, open and close them: the Chairperson and Vice Chairperson
     can_review: bool                # see applicants and review them: anyone holding a position
     can_assign: bool                # assign interview coordinators: the Chair, Vice Chair, Secretary, Joint Secretary
+    can_delete: bool                # delete applications: the Chairperson
     is_coordinator: bool            # coordinates at least one applicant's interviews
 
 
@@ -179,6 +180,10 @@ class PlannerOut(BaseModel):
 class AssignCoordinatorIn(BaseModel):
     application_ids: list[int] = Field(min_length=1, max_length=500)
     coordinator_id: int | None
+
+
+class DeleteApplicationsIn(BaseModel):
+    application_ids: list[int] = Field(min_length=1, max_length=500)
 
 
 class RoundIn(BaseModel):

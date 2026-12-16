@@ -83,7 +83,7 @@ def test_only_chair_and_vice_chair_design_forms(make_client, org):
     vc, lead = login(make_client, org.vc), login(make_client, org.ops_lead)
     assert lead.post("/api/hiring/drives", json=FORM).status_code == 403
     drive = _open_form(vc)
-    assert lead.get("/api/hiring/access").json() == {"can_manage": False, "can_review": True, "can_assign": False, "is_coordinator": False}
+    assert lead.get("/api/hiring/access").json() == {"can_manage": False, "can_review": True, "can_assign": False, "can_delete": False, "is_coordinator": False}
     assert lead.post(f"/api/hiring/drives/{drive['id']}/status", json={"status": "closed"}).status_code == 403
     bad = {**FORM, "questions": [{"id": "x", "label": "Pick one", "kind": "choice", "options": ["Only"]}]}
     assert vc.put(f"/api/hiring/drives/{drive['id']}", json=bad).json()["error"]["code"] == "OPTIONS_REQUIRED"
@@ -456,3 +456,37 @@ def test_sit_in_and_select_without_round_two(make_client, org, db):
     rid = r.json()["students"][0]["round"]["id"]
     assert chair.post(f"/api/hiring/rounds/{rid}/result", json={"result": "selected"}).status_code == 403       # round 2: pass does it
     assert chair.post(f"/api/hiring/rounds/{rid}/result", json={"result": "passed"}).json()["status"] == "selected"
+
+
+def test_only_the_chairperson_deletes_applications(make_client, org):
+    chair, vc, secretary = (login(make_client, u) for u in (org.chair, org.vc, org.secretary))
+    drive = _open_form(chair)
+    _apply_many(drive, ["Asha", "Bilal", "Chetan"], ["Graphic Designer"])
+    ids = _ids_by_name(chair, drive)
+    asha, bilal, chetan = ids["Asha"], ids["Bilal"], ids["Chetan"]
+    chair.post("/api/hiring/coordinators", json={"application_ids": [asha], "coordinator_id": org.ops_member.id})
+    g = chair.post("/api/hiring/groups", json={**SLOT, "application_ids": [asha, bilal, chetan], "panel": [org.secretary.id]}).json()
+    rounds = {x["id"]: x["round"]["id"] for x in g["students"]}
+    secretary.post(f"/api/hiring/rounds/{rounds[bilal]}/result", json={"result": "passed"})
+
+    url = "/api/hiring/applications/delete"
+    assert not vc.get("/api/hiring/access").json()["can_delete"] and chair.get("/api/hiring/access").json()["can_delete"]
+    for client in (vc, secretary):
+        assert client.post(url, json={"application_ids": [asha]}).status_code == 403
+    assert chair.post(url, json={"application_ids": [asha, 999999]}).status_code == 404            # all or none
+    assert len(_ids_by_name(chair, drive)) == 3
+    assert chair.post(url, json={"application_ids": [asha, bilal]}).status_code == 204
+
+    # Gone from the list, the counts, the group, the schedule and the coordinator; the interviewer's time is free.
+    assert list(_ids_by_name(chair, drive)) == ["Chetan"]
+    assert chair.get(f"/api/hiring/drives/{drive['id']}").json()["counts"]["total"] == 1
+    for a in (asha, bilal):
+        assert chair.get(f"/api/hiring/applications/{a}").status_code == 404
+    assert secretary.post(f"/api/hiring/rounds/{rounds[bilal]}/result", json={"result": "failed"}).status_code == 404
+    group = chair.get(f"/api/hiring/groups/{g['key']}").json()
+    assert [x["id"] for x in group["students"]] == [chetan] and group["current"]["group_size"] == 1
+    span = "start=2027-01-01T00:00:00%2B05:30&end=2027-01-31T00:00:00%2B05:30"
+    assert [x["name"] for x in chair.get(f"/api/hiring/schedule?{span}").json()] == ["Chetan"]
+    assert not login(make_client, org.ops_member).get("/api/hiring/access").json()["is_coordinator"]
+    assert notifications(secretary, "hiring.round_cancelled")[0]["payload"]["deleted"] is True
+    _apply_many(drive, ["Asha"], ["Graphic Designer"])                                              # they can apply again
