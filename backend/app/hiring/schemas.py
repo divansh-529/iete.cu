@@ -69,7 +69,7 @@ class ApplicationSummary(BaseModel):
     year: str
     block: str | None
     positions: list[str]
-    preferences: list[str]          # the top 2 the coordinator set, in order; empty until then
+    preferences: list[str]          # the top choice the coordinator set; empty until then
     status: str
     interview_at: datetime | None
     created_at: datetime
@@ -188,7 +188,7 @@ class AssignCoordinatorIn(BaseModel):
 
 
 class PreferencesIn(BaseModel):
-    preferences: list[str] = Field(max_length=5)        # at most 2: checked in interviews.py; empty clears
+    preferences: list[str] = Field(max_length=5)        # at most 1: checked in interviews.py; empty clears
 
 
 class HiringAccessIn(BaseModel):

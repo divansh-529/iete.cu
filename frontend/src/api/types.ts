@@ -807,7 +807,7 @@ export interface ApplicantSummary {
   year: string;
   block: string | null;
   positions: string[];
-  preferences: string[];              // the top 2 the coordinator set, in order
+  preferences: string[];              // the top choice the coordinator set
   status: ApplicationStatus;
   interview_at: string | null;
   created_at: string;

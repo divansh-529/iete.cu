@@ -43,7 +43,7 @@ export const ROUND_BADGE: Record<RoundStatus, [BadgeTone, string]> = {
 
 export const GROUP_MAX = 6;
 
-/** The positions to interview for: the top 2 the coordinator set, else everything applied for. */
+/** The positions to interview for: the top choice the coordinator set, else everything applied for. */
 export function wanted(a: { positions: string[]; preferences: string[] }): string[] {
   return a.preferences.length ? a.preferences : a.positions;
 }

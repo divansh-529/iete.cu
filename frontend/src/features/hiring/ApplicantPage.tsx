@@ -82,8 +82,8 @@ export function ApplicantPage() {
         <div className="grid border-t border-slate-100 sm:grid-cols-3">
           <Contact label="Mobile" value={p.phone} href={`tel:+91${p.phone}`} extra={<a href={whatsapp} target="_blank" rel="noopener noreferrer" className="text-xs font-medium text-emerald-700 hover:underline">WhatsApp ↗</a>} />
           <Contact label="Email" value={p.email} href={`mailto:${p.email}`} />
-          <Contact label={p.preferences.length ? "Top 2 · applied for" : "Applying for"}
-                   value={p.preferences.length ? p.preferences.map((x, i) => `${i + 1}. ${x}`).join("  ") : p.positions.join(", ") || "—"}
+          <Contact label={p.preferences.length ? "Top choice" : "Applying for"}
+                   value={p.preferences.length ? p.preferences.join(", ") : p.positions.join(", ") || "—"}
                    extra={p.preferences.length > 0 && <span className="text-xs text-slate-500">Applied for {p.positions.join(", ")}</span>} />
         </div>
       </section>

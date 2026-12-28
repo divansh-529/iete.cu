@@ -14,7 +14,7 @@
   Chairperson can sit in on round 1 and select a student there, with no round 2 (2026-12-16).
 - The Chairperson can give others, such as the Secretary or Joint Secretary, the same hiring access
   as the Vice Chairperson. A student who applied for more than two positions is called by their
-  coordinator, who sets their top 2 in order; the positions they applied for stay (2026-12-28).
+  coordinator, who sets the one they want most; the positions they applied for stay (2026-12-28).
 - Interviewers mark when they are free; the coordinator marks when the applicant is free. The
   planner shows where everyone overlaps, and the coordinator schedules the round there.
 - Every scheduled round is on one schedule that all interviewers and coordinators can see.
@@ -300,7 +300,7 @@ def planner(db: Session, user: User, application_id: int, round_no: int) -> dict
 
 
 def wanted(a: Application) -> list[str]:
-    """The positions to interview for: the top 2 the coordinator set, else all the student applied for."""
+    """The positions to interview for: the top choice the coordinator set, else all the student applied for."""
     return a.preferences or a.positions
 
 
@@ -322,25 +322,24 @@ def _planner(db: Session, user: User, items: list[Application], round_no: int, c
 # ---------------------------------------------------------------- coordinators
 
 def set_preferences(db: Session, actor: User, application_id: int, body: PreferencesIn) -> None:
-    """The coordinator calls the student and sets their top 2, in order, from the positions they applied
+    """The coordinator calls the student and sets their top choice, one of the positions they applied
     for. It goes on the applicant's history; the positions they applied for don't change."""
     a = _application(db, application_id)
     if not can_schedule(db, actor, a):
-        raise forbidden("Only the applicant's coordinator and the leaders set their top 2.")
+        raise forbidden("Only the applicant's coordinator and the leaders set their top choice.")
     if a.status == "hired":
         raise AppError(409, "INVALID_STATE", f"{a.full_name} has already been hired.")
     chosen = list(dict.fromkeys(p.strip() for p in body.preferences if p.strip()))
-    if len(chosen) > 2:
-        raise AppError(422, "TOO_MANY", "Choose at most 2.")
+    if len(chosen) > 1:
+        raise AppError(422, "TOO_MANY", "Choose one position.")
     if any(p not in a.positions for p in chosen):
         raise AppError(422, "NOT_APPLIED", f"Choose from the positions {a.full_name} applied for.")
     if chosen == a.preferences:
         return
     before = a.preferences
     a.preferences, a.updated_at = chosen, utcnow()
-    text = " · ".join(f"{i}. {p}" for i, p in enumerate(chosen, start=1))
     db.add(ApplicationNote(application_id=a.id, kind="preferences", by=actor.id,
-                           note=f"Top {len(chosen)}: {text}" if chosen else "Top 2 cleared · all positions applied for count"))
+                           note=f"Top choice: {chosen[0]}" if chosen else "Top choice cleared · all positions applied for count"))
     audit.record(db, actor.id, "hiring.preferences", "hiring_application", a.id, before={"preferences": before},
                  after={"preferences": chosen})
     db.commit()

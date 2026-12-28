@@ -77,8 +77,8 @@ function MyApplicants() {
                     <span className="flex size-11 shrink-0 items-center justify-center rounded-full bg-brand-600 text-sm font-semibold text-white">{initials(a.full_name)}</span>
                     <span className="min-w-0 flex-1">
                       <span className="block truncate font-semibold text-slate-900 group-hover:text-brand-700">{a.full_name}</span>
-                      <span className={cx("block truncate text-xs", !a.preferences.length && a.positions.length > 2 ? "text-amber-700" : "text-slate-500")}>
-                        {a.preferences.length ? `Top 2: ${a.preferences.join(", ")}` : a.positions.length > 2 ? `${a.positions.length} positions · call to set top 2` : a.positions.join(", ") || a.drive_title}
+                      <span className={cx("block truncate text-xs", !a.preferences.length && a.positions.length > 1 ? "text-amber-700" : "text-slate-500")}>
+                        {a.preferences.length ? `Top choice: ${a.preferences.join(", ")}` : a.positions.length > 1 ? `${a.positions.length} positions · call to set top choice` : a.positions.join(", ") || a.drive_title}
                       </span>
                     </span>
                   </Link>

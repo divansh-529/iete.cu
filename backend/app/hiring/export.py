@@ -1,5 +1,5 @@
 """Everything about one hiring form as an Excel file, for the Chairperson (the Chairperson's request,
-2026-12-28): every applicant with their answers, the top 2 their coordinator set, their status and
+2026-12-28): every applicant with their answers, the top choice their coordinator set, their status and
 both interview rounds; every interviewer's rating and remarks; and every review. It only reads."""
 import io
 import re
@@ -108,7 +108,7 @@ def export(db: Session, actor: User, drive_id: int) -> tuple[bytes, str]:
                 RESULTS.get(r.status, r.status), average, r.result_note or ""]
 
     headings = [("S.No", 6), ("Name", 24), ("UID", 14), ("Email", 30), ("Mobile", 15), ("Course", 16), ("Year", 8),
-                ("Block", 8), ("Applied for", 30), ("Top 2 (set by coordinator)", 30), ("Applied on", 20)]
+                ("Block", 8), ("Applied for", 30), ("Top choice (set by coordinator)", 24), ("Applied on", 20)]
     headings += [(label, 34) for label in questions.values()]
     headings += [("Status", 12), ("Coordinator", 20), ("Reviews", 9), ("Review rating", 9)]
     for n in (1, 2):
@@ -121,7 +121,7 @@ def export(db: Session, actor: User, drive_id: int) -> tuple[bytes, str]:
         notes = reviewed.get(a.id, [])
         scored = [n.rating for n in notes if n.rating is not None]
         row = [number, a.full_name, a.uid, a.email, a.phone, a.course, a.year, a.block, a.positions,
-               " · ".join(f"{i}. {p}" for i, p in enumerate(a.preferences, start=1)), _when(a.created_at)]
+               ", ".join(a.preferences), _when(a.created_at)]
         row += [answers.get(qid) for qid in questions]
         row += [a.status.capitalize(), name(a.coordinator_id), len(notes), round(sum(scored) / len(scored), 1) if scored else ""]
         mine = by_app.get(a.id, {})

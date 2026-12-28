@@ -551,13 +551,14 @@ def test_coordinator_sets_the_top_two(make_client, org):
     assert other.put(url, json={"preferences": ["Video Editor"]}).status_code == 403
     assert coordinator.put(url, json={"preferences": every}).json()["error"]["code"] == "TOO_MANY"
     assert coordinator.put(url, json={"preferences": ["Web Developer"]}).json()["error"]["code"] == "NOT_APPLIED"
-    r = coordinator.put(url, json={"preferences": ["Video Editor", "Graphic Designer"]}).json()
-    assert r["preferences"] == ["Video Editor", "Graphic Designer"] and r["positions"] == every      # what they applied for stays
-    assert r["notes"][-1]["kind"] == "preferences" and r["notes"][-1]["note"] == "Top 2: 1. Video Editor · 2. Graphic Designer"
+    assert coordinator.put(url, json={"preferences": ["Video Editor", "Graphic Designer"]}).json()["error"]["code"] == "TOO_MANY"
+    r = coordinator.put(url, json={"preferences": ["Graphic Designer"]}).json()
+    assert r["preferences"] == ["Graphic Designer"] and r["positions"] == every      # what they applied for stays
+    assert r["notes"][-1]["kind"] == "preferences" and r["notes"][-1]["note"] == "Top choice: Graphic Designer"
     listed = {a["full_name"]: a for a in chair.get(f"/api/hiring/drives/{drive['id']}/applications").json()}
-    assert listed["Asha"]["preferences"] == ["Video Editor", "Graphic Designer"] and listed["Bilal"]["preferences"] == []
+    assert listed["Asha"]["preferences"] == ["Graphic Designer"] and listed["Bilal"]["preferences"] == []
 
-    # A group goes by the top 2: Bilal's are both elsewhere, so they can't sit with Asha.
+    # A group goes by the top choice: Bilal's is elsewhere, so they can't sit with Asha.
     coordinator.put(f"/api/hiring/applications/{ids['Bilal']}/preferences", json={"preferences": ["Technical Team"]})
     both = {**SLOT, "application_ids": [ids["Asha"], ids["Bilal"]], "panel": [org.secretary.id]}
     assert chair.post("/api/hiring/groups", json=both).json()["error"]["code"] == "DIFFERENT_POSITIONS"

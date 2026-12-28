@@ -47,7 +47,7 @@ class Application(Base):
     year: Mapped[str] = mapped_column(Text)
     block: Mapped[str | None] = mapped_column(Text)        # current academic block, such as C2
     positions: Mapped[list] = mapped_column(JSONB, server_default="[]")
-    # The top 2 of `positions`, in order, as the coordinator agreed them with the student on the phone.
+    # The one of `positions` the student wants most, as the coordinator agreed it with them on the phone.
     # `positions` stays as the student applied (the Chairperson's request, 2026-12-28).
     preferences: Mapped[list] = mapped_column(JSONB, server_default="[]")
     # [{"id", "label", "value"}]: the label is kept as asked, so later form edits don't change old answers.
