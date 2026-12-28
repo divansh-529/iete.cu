@@ -23,7 +23,7 @@ from app.audit import service as audit
 from app.core.errors import AppError, forbidden, not_found
 from app.core.time import utcnow
 from app.hiring import interviews
-from app.hiring.models import APPLICATION_STATUSES, Application, ApplicationNote, HiringDrive
+from app.hiring.models import APPLICATION_STATUSES, Application, ApplicationNote, HiringDrive, HiringManager
 from app.hiring.schemas import ApplyIn, DriveIn, HireIn, InterviewIn, ReviewIn, StatusIn
 from app.members import service as members
 from app.members.schemas import ProposeMemberIn
@@ -47,7 +47,53 @@ def _clean(text: str | None) -> str | None:
 def access(db: Session, user: User) -> dict:
     return {"can_manage": can_manage_hiring(db, user), "can_review": _reviewer(db, user),
             "can_assign": interviews.can_assign(db, user), "can_delete": can_delete_applicants(db, user),
+            "can_export": can_delete_applicants(db, user), "can_grant": can_delete_applicants(db, user),
             "is_coordinator": interviews.is_coordinator(db, user)}
+
+
+# ---------------------------------------------------------------- hiring access the Chairperson gives
+
+def _ensure_chair(db: Session, user: User) -> None:
+    if not can_delete_applicants(db, user):
+        raise forbidden("Only the Chairperson gives hiring access.")
+
+
+def hiring_access(db: Session, user: User) -> dict:
+    _ensure_chair(db, user)
+    rows = list(db.scalars(select(HiringManager).order_by(HiringManager.granted_at)))
+    holders = [uid for uid, _ in interviews._holders(db, ("Chairperson", "Vice Chairperson"))]
+    ids = {r.user_id for r in rows} | {r.granted_by for r in rows} | set(holders)
+    people, role_of = people_by_id(db, ids), interviews.roles(db, ids)
+
+    def person(uid: int) -> dict:
+        return {**people[uid], "role": role_of.get(uid) or None}
+    return {"managers": [{"person": person(r.user_id), "granted_by": people.get(r.granted_by), "granted_at": r.granted_at}
+                         for r in rows if r.user_id in people],
+            "by_position": [person(uid) for uid in dict.fromkeys(holders) if uid in people]}
+
+
+def grant_hiring_access(db: Session, actor: User, user_id: int) -> None:
+    """The same hiring access as the Vice Chairperson: forms, every applicant, sitting in and selecting,
+    every rating, and changing a status. Deleting, downloading and giving access stay with the Chairperson."""
+    _ensure_chair(db, actor)
+    person = interviews._team_member(db, user_id, "person to give hiring access")
+    if can_manage_hiring(db, person):
+        raise AppError(409, "ALREADY_HAS_ACCESS", f"{person.full_name} already has this access.")
+    db.add(HiringManager(user_id=person.id, granted_by=actor.id))
+    audit.record(db, actor.id, "hiring.access_grant", "user", person.id, after={"hiring_access": True})
+    notify(db, [person.id], "hiring.access", {"granted": True, "by": actor.full_name}, actor.id)
+    db.commit()
+
+
+def revoke_hiring_access(db: Session, actor: User, user_id: int) -> None:
+    _ensure_chair(db, actor)
+    row = db.get(HiringManager, user_id)
+    if row is None:
+        raise not_found("Hiring access")
+    db.delete(row)
+    audit.record(db, actor.id, "hiring.access_revoke", "user", user_id, before={"hiring_access": True})
+    notify(db, [user_id], "hiring.access", {"granted": False, "by": actor.full_name}, actor.id)
+    db.commit()
 
 
 def _reviewer(db: Session, user: User) -> bool:
@@ -203,7 +249,7 @@ def _ratings(db: Session, ids: list[int]) -> dict[int, tuple[int, float | None]]
 def _summary(a: Application, rating: tuple[int, float | None] | None, people: dict, rounds: dict) -> dict:
     n, avg = rating or (0, None)
     return {"id": a.id, "full_name": a.full_name, "uid": a.uid, "email": a.email, "phone": a.phone, "course": a.course,
-            "year": a.year, "block": a.block, "positions": a.positions, "status": a.status, "interview_at": a.interview_at,
+            "year": a.year, "block": a.block, "positions": a.positions, "preferences": a.preferences, "status": a.status, "interview_at": a.interview_at,
             "created_at": a.created_at, "reviews": n, "rating": avg, "coordinator": people.get(a.coordinator_id),
             "rounds": rounds.get(a.id, [])}
 

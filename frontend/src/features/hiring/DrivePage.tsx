@@ -1,7 +1,7 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router";
-import { api, ApiError, errorMessage } from "../../api/client";
+import { api, ApiError, apiDownload, errorMessage } from "../../api/client";
 import type { ApplicantSummary, HiringDrive, PersonRef } from "../../api/types";
 import { Alert, Badge, Button, cx, Empty, Field, formatDate, Input, PageHeader, Select, Spinner, Tabs } from "../../components/ui";
 import { FormModal, ReasonModal } from "../org/modals";
@@ -10,6 +10,7 @@ import { DeleteApplicantsModal } from "./DeleteApplicants";
 import { FormBuilder } from "./FormBuilder";
 import { GroupButton } from "./GroupPage";
 import { useHiringAccess } from "./HiringPage";
+import { PositionChips } from "./Preferences";
 import { APPLICANT_STATUS, applyLink, DRIVE_STATUS, PIPELINE, stage } from "./status";
 
 export function initials(name: string) {
@@ -36,6 +37,7 @@ export function DrivePage() {
   const drive = useQuery({ queryKey: ["hiring", "drive", id], queryFn: () => api<HiringDrive>(`/hiring/drives/${id}`) });
   const [error, setError] = useState<string | null>(null);
   const [deleting, setDeleting] = useState(false);
+  const [downloading, setDownloading] = useState(false);
   const manage = !!access.data?.can_manage;
   const tabs = [["applicants", "Applicants"], ["form", manage ? "Design the form" : "The form"]] as const;
   const tab = params.get("tab") === "form" ? "form" : "applicants";
@@ -43,6 +45,18 @@ export function DrivePage() {
   if (drive.isLoading) return <Spinner />;
   if (drive.error || !drive.data) return <Alert>{errorMessage(drive.error)}</Alert>;
   const d = drive.data;
+
+  async function download() {
+    setError(null);
+    setDownloading(true);
+    try {
+      await apiDownload(`/hiring/drives/${id}/export`, `${d.title.replace(/[\\/:*?"<>|]+/g, " ").trim() || "Hiring"} Hiring.xlsx`);
+    } catch (e) {
+      setError(errorMessage(e));
+    } finally {
+      setDownloading(false);
+    }
+  }
 
   async function setStatus(status: HiringDrive["status"]) {
     setError(null);
@@ -61,6 +75,7 @@ export function DrivePage() {
         <PageHeader title={d.title} subtitle={`${d.counts.total} applicant${d.counts.total === 1 ? "" : "s"} · started by ${d.created_by.full_name}`}
                     actions={<div className="flex flex-wrap items-center gap-2">
                       <Badge tone={DRIVE_STATUS[d.status][0]}>{DRIVE_STATUS[d.status][1]}</Badge>
+                      {access.data?.can_export && <Button variant="secondary" disabled={downloading} onClick={download}>{downloading ? "Preparing…" : "Download Excel"}</Button>}
                       {manage && d.status !== "open" && <Button onClick={() => setStatus("open")}>{d.status === "draft" ? "Open for applications" : "Open again"}</Button>}
                       {manage && d.status === "open" && <Button variant="secondary" onClick={() => setStatus("closed")}>Close applications</Button>}
                       {manage && <Button variant="ghost" className="text-red-600" onClick={() => setDeleting(true)}>Delete this form</Button>}
@@ -185,11 +200,7 @@ function Applicants({ drive, canAssign, canDelete }: { drive: HiringDrive; canAs
                   </span>
                   <Badge tone={APPLICANT_STATUS[a.status][0]}>{APPLICANT_STATUS[a.status][1]}</Badge>
                 </div>
-                {a.positions.length > 0 && (
-                  <div className="mt-3 flex flex-wrap gap-1.5">
-                    {a.positions.map((p) => <span key={p} className="rounded-md bg-slate-100 px-2 py-0.5 text-xs text-slate-700">{p}</span>)}
-                  </div>
-                )}
+                <PositionChips positions={a.positions} preferences={a.preferences} />
                 <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
                   {a.rounds.length > 0 && <span className="font-medium text-violet-700">{s.text}</span>}
                   <span className={a.coordinator ? "text-slate-500" : "text-amber-700"}>{a.coordinator ? `Coordinator: ${a.coordinator.full_name}` : "No coordinator yet"}</span>

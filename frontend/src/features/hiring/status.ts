@@ -43,6 +43,11 @@ export const ROUND_BADGE: Record<RoundStatus, [BadgeTone, string]> = {
 
 export const GROUP_MAX = 6;
 
+/** The positions to interview for: the top 2 the coordinator set, else everything applied for. */
+export function wanted(a: { positions: string[]; preferences: string[] }): string[] {
+  return a.preferences.length ? a.preferences : a.positions;
+}
+
 /** Whether these applicants can be interviewed together, and in which round. The server checks it again. */
 export function groupProblem(chosen: ApplicantSummary[]): { round: 1 | 2 | null; problem: string | null } {
   const plans = chosen.map((a) => (["hired", "rejected"].includes(a.status) ? null : stage(a.rounds, a.status).plan));
@@ -52,7 +57,7 @@ export function groupProblem(chosen: ApplicantSummary[]): { round: 1 | 2 | null;
     : chosen.length > GROUP_MAX ? `at most ${GROUP_MAX} students at a time, and ${chosen.length} are chosen.`
     : not ? `${not.full_name} has no round to plan now.`
     : plans.some((p) => p !== round) ? "some are waiting for round 1 and others for round 2."
-    : chosen.some((a) => a.positions.length) && !chosen[0].positions.some((p) => chosen.every((a) => a.positions.includes(p)))
+    : chosen.some((a) => wanted(a).length) && !wanted(chosen[0]).some((p) => chosen.every((a) => wanted(a).includes(p)))
       ? "they didn't all apply for the same position." : null;
   return { round, problem };
 }

@@ -48,8 +48,15 @@ def can_delete_documents(db: Session, user: User) -> bool:
 
 
 def can_manage_hiring(db: Session, user: User) -> bool:
-    """Design hiring forms, open and close them (the Chairperson's rule, 2026-12-14)."""
-    return user.is_super_admin or any(p.title in HIRING_POSITIONS for p in _held(db, user))
+    """Design hiring forms, open and close them, and everything else the Vice Chairperson does in hiring
+    (the Chairperson's rule, 2026-12-14). Also those the Chairperson gave the same access (2026-12-28)."""
+    return user.is_super_admin or any(p.title in HIRING_POSITIONS for p in _held(db, user)) or has_hiring_access(db, user.id)
+
+
+def has_hiring_access(db: Session, user_id: int) -> bool:
+    """Given by the Chairperson, not by a position."""
+    from app.hiring.models import HiringManager      # not at the top: the hiring package imports this module
+    return db.get(HiringManager, user_id) is not None
 
 
 def can_delete_applicants(db: Session, user: User) -> bool:

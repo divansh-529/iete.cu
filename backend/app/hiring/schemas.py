@@ -48,6 +48,8 @@ class AccessOut(BaseModel):
     can_review: bool                # see applicants and review them: anyone holding a position
     can_assign: bool                # assign interview coordinators: the Chair, Vice Chair, Secretary, Joint Secretary
     can_delete: bool                # delete applications: the Chairperson
+    can_export: bool                # download all hiring data to Excel: the Chairperson
+    can_grant: bool                 # give others the Vice Chairperson's hiring access: the Chairperson
     is_coordinator: bool            # coordinates at least one applicant's interviews
 
 
@@ -67,6 +69,7 @@ class ApplicationSummary(BaseModel):
     year: str
     block: str | None
     positions: list[str]
+    preferences: list[str]          # the top 2 the coordinator set, in order; empty until then
     status: str
     interview_at: datetime | None
     created_at: datetime
@@ -154,6 +157,7 @@ class ScheduledRound(RoundOut):
     uid: str
     phone: str
     positions: list[str]
+    preferences: list[str]
     drive_title: str
     coordinator: PersonRef | None
 
@@ -163,6 +167,7 @@ class PlannerApplicant(BaseModel):
     full_name: str
     phone: str
     positions: list[str]
+    preferences: list[str]
     interview_place: str | None
 
 
@@ -180,6 +185,25 @@ class PlannerOut(BaseModel):
 class AssignCoordinatorIn(BaseModel):
     application_ids: list[int] = Field(min_length=1, max_length=500)
     coordinator_id: int | None
+
+
+class PreferencesIn(BaseModel):
+    preferences: list[str] = Field(max_length=5)        # at most 2: checked in interviews.py; empty clears
+
+
+class HiringAccessIn(BaseModel):
+    user_id: int
+
+
+class HiringManagerOut(BaseModel):
+    person: "PanelPerson"
+    granted_by: PersonRef | None
+    granted_at: datetime
+
+
+class HiringAccessListOut(BaseModel):
+    managers: list[HiringManagerOut]        # given by the Chairperson
+    by_position: list["PanelPerson"]        # the Chairperson and Vice Chairperson
 
 
 class DeleteApplicationsIn(BaseModel):

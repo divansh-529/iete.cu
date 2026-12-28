@@ -1,7 +1,9 @@
 """Hiring: the leaders design a form, students apply through the public link, position holders review and hire."""
+import io
 from datetime import date
 
 import pytest
+from openpyxl import load_workbook
 from sqlalchemy import update
 
 from app.hiring.models import InterviewRound
@@ -83,7 +85,7 @@ def test_only_chair_and_vice_chair_design_forms(make_client, org):
     vc, lead = login(make_client, org.vc), login(make_client, org.ops_lead)
     assert lead.post("/api/hiring/drives", json=FORM).status_code == 403
     drive = _open_form(vc)
-    assert lead.get("/api/hiring/access").json() == {"can_manage": False, "can_review": True, "can_assign": False, "can_delete": False, "is_coordinator": False}
+    assert lead.get("/api/hiring/access").json() == {"can_manage": False, "can_review": True, "can_assign": False, "can_delete": False, "can_export": False, "can_grant": False, "is_coordinator": False}
     assert lead.post(f"/api/hiring/drives/{drive['id']}/status", json={"status": "closed"}).status_code == 403
     bad = {**FORM, "questions": [{"id": "x", "label": "Pick one", "kind": "choice", "options": ["Only"]}]}
     assert vc.put(f"/api/hiring/drives/{drive['id']}", json=bad).json()["error"]["code"] == "OPTIONS_REQUIRED"
@@ -490,3 +492,98 @@ def test_only_the_chairperson_deletes_applications(make_client, org):
     assert not login(make_client, org.ops_member).get("/api/hiring/access").json()["is_coordinator"]
     assert notifications(secretary, "hiring.round_cancelled")[0]["payload"]["deleted"] is True
     _apply_many(drive, ["Asha"], ["Graphic Designer"])                                              # they can apply again
+
+
+def test_the_chairperson_gives_hiring_access(make_client, org, db):
+    js_user = _joint_secretary(db, org)
+    chair, vc, secretary, js = (login(make_client, u) for u in (org.chair, org.vc, org.secretary, js_user))
+    assert not secretary.get("/api/hiring/access").json()["can_manage"]
+    assert secretary.post("/api/hiring/drives", json=FORM).status_code == 403
+    for client in (vc, secretary):
+        assert client.get("/api/hiring/managers").status_code == 403
+        assert client.post("/api/hiring/managers", json={"user_id": org.secretary.id}).status_code == 403
+    listed = chair.get("/api/hiring/managers").json()
+    assert listed["managers"] == [] and {p["id"] for p in listed["by_position"]} >= {org.vc.id}
+    assert chair.post("/api/hiring/managers", json={"user_id": org.vc.id}).json()["error"]["code"] == "ALREADY_HAS_ACCESS"
+
+    r = chair.post("/api/hiring/managers", json={"user_id": org.secretary.id})
+    assert r.status_code == 200 and [m["person"]["id"] for m in r.json()["managers"]] == [org.secretary.id]
+    assert notifications(secretary, "hiring.access")[0]["payload"]["granted"] is True
+    seen = secretary.get("/api/hiring/access").json()
+    assert seen["can_manage"] and not (seen["can_delete"] or seen["can_export"] or seen["can_grant"])
+
+    # The same as the Vice Chairperson: forms, sitting in on round 1 and taking charge from the Joint
+    # Secretary, every rating, and selecting there. Not from the Vice Chairperson.
+    drive = _open_form(secretary)
+    _apply_many(drive, ["Asha", "Bilal", "Chetan", "Divya"], ["Graphic Designer"])
+    ids = _ids_by_name(chair, drive)
+    one = chair.post("/api/hiring/groups", json={**SLOT, "application_ids": [ids["Asha"], ids["Bilal"]], "panel": [js_user.id]}).json()
+    r1 = one["students"][0]["round"]["id"]
+    js.put(f"/api/hiring/rounds/{r1}/rating", json={"rating": 7, "remarks": "Good portfolio"})
+    assert secretary.post(f"/api/hiring/rounds/{r1}/sit-in").status_code == 200
+    mine = secretary.get(f"/api/hiring/applications/{ids['Asha']}").json()["interview_rounds"][0]
+    assert mine["decider"]["id"] == org.secretary.id and mine["can_select_now"] and mine["ratings"][0]["rating"] == 7
+    assert secretary.post(f"/api/hiring/rounds/{r1}/result", json={"result": "selected"}).json()["status"] == "selected"
+    later = {**SLOT, "starts_at": "2027-01-10T12:00:00+05:30", "ends_at": "2027-01-10T12:20:00+05:30"}
+    two = chair.post("/api/hiring/groups", json={**later, "application_ids": [ids["Chetan"], ids["Divya"]], "panel": [org.vc.id]}).json()
+    r2 = two["students"][0]["round"]["id"]
+    assert secretary.post(f"/api/hiring/rounds/{r2}/sit-in").status_code == 200
+    assert secretary.get(f"/api/hiring/applications/{ids['Chetan']}").json()["interview_rounds"][0]["decider"]["id"] == org.vc.id
+
+    # Taken back: forms and selecting are closed to them again.
+    assert chair.delete(f"/api/hiring/managers/{org.secretary.id}").json()["managers"] == []
+    assert chair.delete(f"/api/hiring/managers/{org.secretary.id}").status_code == 404
+    assert not secretary.get("/api/hiring/access").json()["can_manage"]
+    assert secretary.post("/api/hiring/drives", json=FORM).status_code == 403
+    assert notifications(secretary, "hiring.access")[0]["payload"]["granted"] is False
+
+
+def test_coordinator_sets_the_top_two(make_client, org):
+    chair, coordinator, other = (login(make_client, u) for u in (org.chair, org.ops_member, org.tech_member))
+    drive = chair.post("/api/hiring/drives", json={**FORM, "positions": ["Graphic Designer", "Technical Team", "Video Editor"]}).json()
+    chair.post(f"/api/hiring/drives/{drive['id']}/status", json={"status": "open"})
+    every = ["Graphic Designer", "Technical Team", "Video Editor"]
+    _apply_many(drive, ["Asha", "Bilal"], every)
+    ids = _ids_by_name(chair, drive)
+    chair.post("/api/hiring/coordinators", json={"application_ids": list(ids.values()), "coordinator_id": org.ops_member.id})
+    url = f"/api/hiring/applications/{ids['Asha']}/preferences"
+
+    assert other.put(url, json={"preferences": ["Video Editor"]}).status_code == 403
+    assert coordinator.put(url, json={"preferences": every}).json()["error"]["code"] == "TOO_MANY"
+    assert coordinator.put(url, json={"preferences": ["Web Developer"]}).json()["error"]["code"] == "NOT_APPLIED"
+    r = coordinator.put(url, json={"preferences": ["Video Editor", "Graphic Designer"]}).json()
+    assert r["preferences"] == ["Video Editor", "Graphic Designer"] and r["positions"] == every      # what they applied for stays
+    assert r["notes"][-1]["kind"] == "preferences" and r["notes"][-1]["note"] == "Top 2: 1. Video Editor · 2. Graphic Designer"
+    listed = {a["full_name"]: a for a in chair.get(f"/api/hiring/drives/{drive['id']}/applications").json()}
+    assert listed["Asha"]["preferences"] == ["Video Editor", "Graphic Designer"] and listed["Bilal"]["preferences"] == []
+
+    # A group goes by the top 2: Bilal's are both elsewhere, so they can't sit with Asha.
+    coordinator.put(f"/api/hiring/applications/{ids['Bilal']}/preferences", json={"preferences": ["Technical Team"]})
+    both = {**SLOT, "application_ids": [ids["Asha"], ids["Bilal"]], "panel": [org.secretary.id]}
+    assert chair.post("/api/hiring/groups", json=both).json()["error"]["code"] == "DIFFERENT_POSITIONS"
+    coordinator.put(f"/api/hiring/applications/{ids['Bilal']}/preferences", json={"preferences": ["Graphic Designer"]})
+    assert chair.post("/api/hiring/groups", json=both).json()["positions"] == ["Graphic Designer"]
+    assert coordinator.put(url, json={"preferences": []}).json()["preferences"] == []
+
+
+def test_the_chairperson_downloads_hiring_data(make_client, org):
+    chair, vc, secretary = (login(make_client, u) for u in (org.chair, org.vc, org.secretary))
+    drive = _open_form(chair)
+    Client(app).post(f"/api/public/hiring/{drive['slug']}/apply", json={**APPLY, "answers": {**APPLY["answers"], "why": "=HYPERLINK(1)"}})
+    a = chair.get(f"/api/hiring/drives/{drive['id']}/applications").json()[0]["id"]
+    r = chair.post(f"/api/hiring/applications/{a}/rounds", json={**SLOT, "panel": [org.secretary.id]}).json()["interview_rounds"][0]
+    secretary.put(f"/api/hiring/rounds/{r['id']}/rating", json={"rating": 8, "remarks": "Clear thinker"})
+    url = f"/api/hiring/drives/{drive['id']}/export"
+    for client in (vc, secretary):
+        assert client.get(url).status_code == 403
+    res = chair.get(url)
+    assert res.status_code == 200 and "Hiring.xlsx" in res.headers["content-disposition"]
+    book = load_workbook(io.BytesIO(res.content))
+    assert book.sheetnames == ["Applicants", "Interview ratings", "Reviews"]
+    head = [c.value for c in book["Applicants"][2]]
+    row = dict(zip(head, [c.value for c in book["Applicants"][3]]))
+    assert row["Name"] == "Lavish Kumar" and row["Why do you want to join?"] == "=HYPERLINK(1)"
+    assert book["Applicants"].cell(row=3, column=head.index("Why do you want to join?") + 1).data_type == "s"
+    assert row["Round 1 interviewers"] == org.secretary.full_name and row["Round 1 average /10"] == 8
+    rating = [c.value for c in book["Interview ratings"][3]]
+    assert rating[3] == org.secretary.full_name and rating[5] == 8 and rating[6] == "Clear thinker"

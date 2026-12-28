@@ -12,6 +12,9 @@
 - Up to six students who applied for the same position can be interviewed together. Each still has
   their own round, ratings and result; the rounds share a group key. The Chairperson and Vice
   Chairperson can sit in on round 1 and select a student there, with no round 2 (2026-12-16).
+- The Chairperson can give others, such as the Secretary or Joint Secretary, the same hiring access
+  as the Vice Chairperson. A student who applied for more than two positions is called by their
+  coordinator, who sets their top 2 in order; the positions they applied for stay (2026-12-28).
 - Interviewers mark when they are free; the coordinator marks when the applicant is free. The
   planner shows where everyone overlaps, and the coordinator schedules the round there.
 - Every scheduled round is on one schedule that all interviewers and coordinators can see.
@@ -27,11 +30,11 @@ from sqlalchemy.orm import Session
 from app.audit import service as audit
 from app.core.errors import AppError, forbidden, not_found
 from app.core.time import utcnow
-from app.hiring.models import Application, ApplicationNote, FreeSlot, HiringDrive, InterviewRound, RoundRating
-from app.hiring.schemas import AssignCoordinatorIn, FreeTimeIn, GroupIn, RoundIn, RoundRatingIn, RoundResultIn
+from app.hiring.models import Application, ApplicationNote, FreeSlot, HiringDrive, HiringManager, InterviewRound, RoundRating
+from app.hiring.schemas import AssignCoordinatorIn, FreeTimeIn, GroupIn, PreferencesIn, RoundIn, RoundRatingIn, RoundResultIn
 from app.notifications.service import notify
 from app.org.models import Department, Position, PositionAssignment
-from app.org.roster import can_manage_hiring, holds_position, sees_all
+from app.org.roster import can_manage_hiring, has_hiring_access, holds_position, sees_all
 from app.org.service import people_by_id
 from app.users.models import User
 
@@ -78,7 +81,8 @@ def has_rounds(db: Session, a: Application) -> bool:
 
 def sees_ratings(db: Session, user: User) -> bool:
     """Every rating of every round. The person in charge of a round also sees that round's."""
-    return user.user_type == "team" and (user.is_super_admin or user.id in {uid for uid, _ in _holders(db, RATING_VIEWERS)})
+    return user.user_type == "team" and (user.is_super_admin or user.id in {uid for uid, _ in _holders(db, RATING_VIEWERS)}
+                                         or has_hiring_access(db, user.id))
 
 
 def can_set_decider(db: Session, user: User, a: Application) -> bool:
@@ -175,13 +179,29 @@ def suggested_panel(db: Session, positions: list[str], round_no: int) -> list[in
     return list(dict.fromkeys(i for i in ids if i))
 
 
+def _chairs(db: Session) -> list[int]:
+    ids = [uid for uid, _ in _holders(db, ("Chairperson",))]
+    return ids or list(db.scalars(select(User.id).where(User.is_super_admin, User.status.in_(LIVE_USER)).order_by(User.id)))
+
+
 def default_deciders(db: Session, round_no: int) -> list[int]:
     """Who is in charge of pass or fail when nobody is chosen: the first of these on the panel."""
-    ids = [uid for uid, _ in _holders(db, ("Chairperson",))]
-    if not ids:
-        ids = list(db.scalars(select(User.id).where(User.is_super_admin, User.status.in_(LIVE_USER)).order_by(User.id)))
     rest = ("Vice Chairperson", *ROUND_PANELS[1]) if round_no == 1 else ("Vice Chairperson",)
-    return list(dict.fromkeys(ids + [uid for uid, _ in _holders(db, rest)]))
+    return list(dict.fromkeys(_chairs(db) + [uid for uid, _ in _holders(db, rest)]))
+
+
+def hiring_managers(db: Session) -> list[int]:
+    """Those the Chairperson gave the same hiring access as the Vice Chairperson."""
+    return list(db.scalars(select(HiringManager.user_id).order_by(HiringManager.granted_at)))
+
+
+def _charge_rank(db: Session) -> list[int]:
+    """Who sitting in takes charge from whom: the Chairperson, the Vice Chairperson, those with the same
+    access as the Vice Chairperson, then the Secretary and Joint Secretary."""
+    vice = [uid for uid, _ in _holders(db, ("Vice Chairperson",))]
+    rest = [uid for uid, _ in _holders(db, ROUND_PANELS[1])]
+    supers = list(db.scalars(select(User.id).where(User.is_super_admin, User.status.in_(LIVE_USER))))
+    return list(dict.fromkeys(_chairs(db) + supers + vice + hiring_managers(db) + rest))
 
 
 def _default_decider(db: Session, round_no: int, panel: list[int]) -> int | None:
@@ -214,6 +234,8 @@ def _takes_charge(rank: list[int], user_id: int, decider: int | None) -> bool:
     """Whoever sits in takes charge of the round, except from someone above them: the Vice Chairperson from the Chairperson."""
     if user_id == decider:
         return False
+    if decider in rank and user_id not in rank:
+        return False
     return not (decider in rank and user_id in rank and rank.index(decider) < rank.index(user_id))
 
 
@@ -234,7 +256,7 @@ def _round_views(db: Session, user: User, rows: list[tuple[InterviewRound, Appli
     ids |= {x.user_id for xs in given.values() for x in xs}
     people, role_of = people_by_id(db, ids), roles(db, ids)
     sees_all_ratings, manages = sees_ratings(db, user), can_manage_hiring(db, user)
-    rank = default_deciders(db, 1) if manages else []
+    rank = _charge_rank(db) if manages else []
 
     def person(uid: int) -> dict:
         return {**people[uid], "role": role_of.get(uid) or None}
@@ -277,8 +299,14 @@ def planner(db: Session, user: User, application_id: int, round_no: int) -> dict
     return _planner(db, user, [a], round_no, next((r for r in _live_rounds(db, [a.id])[a.id] if r.round == round_no), None))
 
 
+def wanted(a: Application) -> list[str]:
+    """The positions to interview for: the top 2 the coordinator set, else all the student applied for."""
+    return a.preferences or a.positions
+
+
 def _brief(a: Application) -> dict:
-    return {"id": a.id, "full_name": a.full_name, "phone": a.phone, "positions": a.positions, "interview_place": a.interview_place}
+    return {"id": a.id, "full_name": a.full_name, "phone": a.phone, "positions": a.positions, "preferences": a.preferences,
+            "interview_place": a.interview_place}
 
 
 def _planner(db: Session, user: User, items: list[Application], round_no: int, current: InterviewRound | None) -> dict:
@@ -292,6 +320,31 @@ def _planner(db: Session, user: User, items: list[Application], round_no: int, c
 
 
 # ---------------------------------------------------------------- coordinators
+
+def set_preferences(db: Session, actor: User, application_id: int, body: PreferencesIn) -> None:
+    """The coordinator calls the student and sets their top 2, in order, from the positions they applied
+    for. It goes on the applicant's history; the positions they applied for don't change."""
+    a = _application(db, application_id)
+    if not can_schedule(db, actor, a):
+        raise forbidden("Only the applicant's coordinator and the leaders set their top 2.")
+    if a.status == "hired":
+        raise AppError(409, "INVALID_STATE", f"{a.full_name} has already been hired.")
+    chosen = list(dict.fromkeys(p.strip() for p in body.preferences if p.strip()))
+    if len(chosen) > 2:
+        raise AppError(422, "TOO_MANY", "Choose at most 2.")
+    if any(p not in a.positions for p in chosen):
+        raise AppError(422, "NOT_APPLIED", f"Choose from the positions {a.full_name} applied for.")
+    if chosen == a.preferences:
+        return
+    before = a.preferences
+    a.preferences, a.updated_at = chosen, utcnow()
+    text = " · ".join(f"{i}. {p}" for i, p in enumerate(chosen, start=1))
+    db.add(ApplicationNote(application_id=a.id, kind="preferences", by=actor.id,
+                           note=f"Top {len(chosen)}: {text}" if chosen else "Top 2 cleared · all positions applied for count"))
+    audit.record(db, actor.id, "hiring.preferences", "hiring_application", a.id, before={"preferences": before},
+                 after={"preferences": chosen})
+    db.commit()
+
 
 def assign_coordinator(db: Session, actor: User, body: AssignCoordinatorIn) -> None:
     if not can_assign(db, actor):
@@ -464,7 +517,7 @@ def _scheduled_together(db: Session, r: InterviewRound) -> list[tuple[InterviewR
 # ---------------------------------------------------------------- groups: several students interviewed together
 
 def _shared_positions(items: list[Application]) -> list[str]:
-    return [p for p in items[0].positions if all(p in a.positions for a in items)]
+    return [p for p in wanted(items[0]) if all(p in wanted(a) for a in items)]
 
 
 def _new_group(db: Session, actor: User, ids: list[int], round_no: int) -> list[Application]:
@@ -478,7 +531,7 @@ def _new_group(db: Session, actor: User, ids: list[int], round_no: int) -> list[
                            f"{a.full_name} already has round {round_no} scheduled. Cancel it first to add them to a group.")
     if len({a.drive_id for a in items}) > 1:
         raise AppError(422, "DIFFERENT_FORMS", "Choose students from the same hiring form.")
-    if any(a.positions for a in items) and not _shared_positions(items):
+    if any(wanted(a) for a in items) and not _shared_positions(items):
         raise AppError(422, "DIFFERENT_POSITIONS", "Choose students who applied for the same position.")
     return items
 
@@ -615,7 +668,7 @@ def sit_in(db: Session, actor: User, round_id: int) -> int:
             x.decider_id, x.panel, x.updated_at = before, [*x.panel, actor.id], utcnow()
             db.add(ApplicationNote(application_id=b.id, kind="round", by=actor.id, note=f"{actor.full_name} sits in on round {x.round}"))
             audit.record(db, actor.id, "hiring.round_sit_in", "hiring_application", b.id, after={"round": x.round, "panel": x.panel})
-    takes = _takes_charge(default_deciders(db, 1), actor.id, before)
+    takes = _takes_charge(_charge_rank(db), actor.id, before)
     if takes:
         _put_in_charge(db, actor, pairs, actor)
     notify(db, {*r.panel, *(b.coordinator_id for _, b in pairs)}, "hiring.round_sit_in",
@@ -708,7 +761,7 @@ def schedule(db: Session, user: User, start: datetime, end: datetime) -> list[di
     people = people_by_id(db, {a.coordinator_id for _, a, _ in rows})
     views = _round_views(db, user, [(r, a) for r, a, _ in rows])
     return [{**view, "application_id": a.id, "name": a.full_name, "uid": a.uid, "phone": a.phone,
-             "positions": a.positions, "drive_title": title, "coordinator": people.get(a.coordinator_id)}
+             "positions": a.positions, "preferences": a.preferences, "drive_title": title, "coordinator": people.get(a.coordinator_id)}
             for view, (_, a, title) in zip(views, rows)]
 
 

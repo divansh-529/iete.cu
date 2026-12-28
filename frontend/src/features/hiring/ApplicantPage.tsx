@@ -9,6 +9,7 @@ import { PersonPicker } from "../org/PersonPicker";
 import { DeleteApplicantsModal } from "./DeleteApplicants";
 import { initials, Stars } from "./DrivePage";
 import { useHiringAccess } from "./HiringPage";
+import { PreferencesCard } from "./Preferences";
 import { DeciderModal, DecisionButtons, RoundRatings, SitInButton } from "./RoundRatings";
 import { APPLICANT_STATUS, ROUND_BADGE, ROUND_PANEL } from "./status";
 import { dayText, timeText } from "./TimeGrid";
@@ -81,7 +82,9 @@ export function ApplicantPage() {
         <div className="grid border-t border-slate-100 sm:grid-cols-3">
           <Contact label="Mobile" value={p.phone} href={`tel:+91${p.phone}`} extra={<a href={whatsapp} target="_blank" rel="noopener noreferrer" className="text-xs font-medium text-emerald-700 hover:underline">WhatsApp ↗</a>} />
           <Contact label="Email" value={p.email} href={`mailto:${p.email}`} />
-          <Contact label="Applying for" value={p.positions.join(", ") || "—"} />
+          <Contact label={p.preferences.length ? "Top 2 · applied for" : "Applying for"}
+                   value={p.preferences.length ? p.preferences.map((x, i) => `${i + 1}. ${x}`).join("  ") : p.positions.join(", ") || "—"}
+                   extra={p.preferences.length > 0 && <span className="text-xs text-slate-500">Applied for {p.positions.join(", ")}</span>} />
         </div>
       </section>
 
@@ -105,6 +108,7 @@ export function ApplicantPage() {
         </div>
 
         <div className="space-y-5">
+          <PreferencesCard applicant={p} onSaved={refresh} />
           <Interviews applicant={p} onSaved={refresh} onCoordinator={() => setModal("coordinator")} />
           {reviewer && <Card title="Next step">
             {done ? (
@@ -137,8 +141,8 @@ export function ApplicantPage() {
                   <Dot />
                   <span className="font-medium">{n.by.full_name}</span>{" "}
                   {n.kind === "status" ? <>moved to <strong>{APPLICANT_STATUS[n.status as ApplicationStatus]?.[1] ?? n.status}</strong></>
-                    : n.kind === "round" || n.kind === "coordinator" ? <span className="block text-slate-700">{n.note}</span> : NOTE_LABEL[n.kind]}
-                  {n.note && n.kind !== "round" && n.kind !== "coordinator" && <span className="block text-slate-600">“{n.note}”</span>}
+                    : n.kind === "round" || n.kind === "coordinator" || n.kind === "preferences" ? <span className="block text-slate-700">{n.note}</span> : NOTE_LABEL[n.kind]}
+                  {n.note && !["round", "coordinator", "preferences"].includes(n.kind) && <span className="block text-slate-600">“{n.note}”</span>}
                   <span className="block text-xs text-slate-400">{formatDate(n.at)}</span>
                 </li>
               ))}

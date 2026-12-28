@@ -1,3 +1,5 @@
+from urllib.parse import quote
+
 from fastapi import APIRouter, Depends, Query, Response
 from sqlalchemy.orm import Session
 
@@ -6,11 +8,11 @@ from app.core.db import get_db
 from app.core.request_context import client_ip
 from datetime import datetime
 
-from app.hiring import interviews, service
+from app.hiring import export, interviews, service
 from app.org import service as org_service
 from app.org.schemas import PersonRef
 from app.hiring.schemas import (AccessOut, ApplicationDetail, ApplicationSummary, ApplyIn, ApplyOut, AssignCoordinatorIn,
-                                DeciderIn, DeleteApplicationsIn, DriveIn, DriveOut, DriveStatusIn, FreeTimeIn, FreeTimeOut, GroupIn, GroupOut, HireIn, InterviewIn, MyApplicant,
+                                DeciderIn, DeleteApplicationsIn, DriveIn, HiringAccessIn, HiringAccessListOut, PreferencesIn, DriveOut, DriveStatusIn, FreeTimeIn, FreeTimeOut, GroupIn, GroupOut, HireIn, InterviewIn, MyApplicant,
                                 PlannerOut, PublicDriveCard, PublicDriveOut, ReviewIn, RoundIn, RoundRatingIn, RoundResultIn,
                                 ScheduledRound, StatusIn)
 from app.users.models import User
@@ -29,6 +31,23 @@ def _ids(text: str) -> list[int]:
 @router.get("/access", response_model=AccessOut)
 def access(user: User = Depends(_signed_in), db: Session = Depends(get_db)):
     return service.access(db, user)
+
+
+@router.get("/managers", response_model=HiringAccessListOut)
+def hiring_access(user: User = Depends(_signed_in), db: Session = Depends(get_db)):
+    return service.hiring_access(db, user)
+
+
+@router.post("/managers", response_model=HiringAccessListOut)
+def grant_hiring_access(body: HiringAccessIn, user: User = Depends(_signed_in), db: Session = Depends(get_db)):
+    service.grant_hiring_access(db, user, body.user_id)
+    return service.hiring_access(db, user)
+
+
+@router.delete("/managers/{user_id}", response_model=HiringAccessListOut)
+def revoke_hiring_access(user_id: int, user: User = Depends(_signed_in), db: Session = Depends(get_db)):
+    service.revoke_hiring_access(db, user, user_id)
+    return service.hiring_access(db, user)
 
 
 @router.get("/drives", response_model=list[DriveOut])
@@ -62,6 +81,13 @@ def delete(drive_id: int, user: User = Depends(_signed_in), db: Session = Depend
     return Response(status_code=204)
 
 
+@router.get("/drives/{drive_id}/export")
+def drive_export(drive_id: int, user: User = Depends(_signed_in), db: Session = Depends(get_db)):
+    content, filename = export.export(db, user, drive_id)
+    return Response(content, media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote(filename)}"})
+
+
 @router.get("/drives/{drive_id}/applications", response_model=list[ApplicationSummary])
 def applications(drive_id: int, status: str | None = None, position: str | None = None, q: str | None = None,
                  coordinator: str | None = None, user: User = Depends(_signed_in), db: Session = Depends(get_db)):
@@ -76,6 +102,12 @@ def delete_applications(body: DeleteApplicationsIn, user: User = Depends(_signed
 
 @router.get("/applications/{application_id}", response_model=ApplicationDetail)
 def application(application_id: int, user: User = Depends(_signed_in), db: Session = Depends(get_db)):
+    return service.application_detail(db, user, application_id)
+
+
+@router.put("/applications/{application_id}/preferences", response_model=ApplicationDetail)
+def preferences(application_id: int, body: PreferencesIn, user: User = Depends(_signed_in), db: Session = Depends(get_db)):
+    interviews.set_preferences(db, user, application_id, body)
     return service.application_detail(db, user, application_id)
 
 

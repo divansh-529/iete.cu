@@ -4,6 +4,7 @@ import { Link, Navigate, useNavigate } from "react-router";
 import { api, errorMessage } from "../../api/client";
 import type { HiringAccess, HiringDrive } from "../../api/types";
 import { Alert, Badge, Button, Empty, formatDate, PageHeader, Spinner } from "../../components/ui";
+import { HiringAccessModal } from "./HiringAccess";
 import { DRIVE_STATUS } from "./status";
 
 // A new form starts from this, and the Chairperson or Vice Chairperson changes it before opening it.
@@ -35,6 +36,7 @@ export function HiringPage() {
                             enabled: !!access.data?.can_review });
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [granting, setGranting] = useState(false);
 
   async function create() {
     setBusy(true);
@@ -62,9 +64,11 @@ export function HiringPage() {
                     <Link to="/app/hiring/interviews" className="inline-flex items-center rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50">
                       Interviews{access.data.is_coordinator && " · my applicants"}
                     </Link>
+                    {access.data.can_grant && <Button variant="secondary" onClick={() => setGranting(true)}>Hiring access</Button>}
                     {access.data.can_manage && <Button onClick={create} disabled={busy}>+ New hiring form</Button>}
                   </div>} />
       {error && <div className="mb-4"><Alert>{error}</Alert></div>}
+      {granting && <HiringAccessModal onClose={() => setGranting(false)} />}
       {drives.isLoading ? <Spinner /> : drives.error ? <Alert>{errorMessage(drives.error)}</Alert> : !drives.data?.length ? (
         <Empty>{access.data.can_manage ? "No hiring forms yet. Start one with “New hiring form”." : "No hiring forms yet."}</Empty>
       ) : (

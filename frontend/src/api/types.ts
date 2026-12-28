@@ -682,7 +682,14 @@ export interface HiringAccess {
   can_review: boolean;
   can_assign: boolean;
   can_delete: boolean;
+  can_export: boolean;
+  can_grant: boolean;
   is_coordinator: boolean;
+}
+
+export interface HiringAccessList {
+  managers: { person: PanelPerson; granted_by: PersonRef | null; granted_at: string }[];
+  by_position: PanelPerson[];
 }
 
 export type RoundStatus = "scheduled" | "passed" | "failed";
@@ -749,6 +756,7 @@ export interface ScheduledRound extends InterviewRound {
   uid: string;
   phone: string;
   positions: string[];
+  preferences: string[];
   drive_title: string;
   coordinator: PersonRef | null;
 }
@@ -758,6 +766,7 @@ export interface PlannerApplicant {
   full_name: string;
   phone: string;
   positions: string[];
+  preferences: string[];
   interview_place: string | null;
 }
 
@@ -798,6 +807,7 @@ export interface ApplicantSummary {
   year: string;
   block: string | null;
   positions: string[];
+  preferences: string[];              // the top 2 the coordinator set, in order
   status: ApplicationStatus;
   interview_at: string | null;
   created_at: string;
@@ -814,7 +824,7 @@ export interface MyApplicant extends ApplicantSummary {
 
 export interface ApplicantNote {
   id: number;
-  kind: "review" | "status" | "interview" | "hired" | "coordinator" | "round";
+  kind: "review" | "status" | "interview" | "hired" | "coordinator" | "round" | "preferences";
   rating: number | null;
   status: string | null;
   note: string | null;

@@ -11,7 +11,7 @@ from app.core.db import Base
 
 DRIVE_STATUSES = ("draft", "open", "closed")
 APPLICATION_STATUSES = ("applied", "shortlisted", "interview", "selected", "rejected", "hired")
-NOTE_KINDS = ("review", "status", "interview", "hired", "coordinator", "round")
+NOTE_KINDS = ("review", "status", "interview", "hired", "coordinator", "round", "preferences")
 ROUND_STATUSES = ("scheduled", "passed", "failed", "cancelled")
 
 
@@ -47,6 +47,9 @@ class Application(Base):
     year: Mapped[str] = mapped_column(Text)
     block: Mapped[str | None] = mapped_column(Text)        # current academic block, such as C2
     positions: Mapped[list] = mapped_column(JSONB, server_default="[]")
+    # The top 2 of `positions`, in order, as the coordinator agreed them with the student on the phone.
+    # `positions` stays as the student applied (the Chairperson's request, 2026-12-28).
+    preferences: Mapped[list] = mapped_column(JSONB, server_default="[]")
     # [{"id", "label", "value"}]: the label is kept as asked, so later form edits don't change old answers.
     answers: Mapped[list] = mapped_column(JSONB, server_default="[]")
     status: Mapped[str] = mapped_column(Text, server_default="applied")
@@ -124,6 +127,16 @@ class RoundRating(Base):
     remarks: Mapped[str] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class HiringManager(Base):
+    """Someone the Chairperson gave the same hiring access as the Vice Chairperson, such as the
+    Secretary or Joint Secretary (the Chairperson's request, 2026-12-28). See roster.can_manage_hiring."""
+    __tablename__ = "hiring_managers"
+
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), primary_key=True)
+    granted_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    granted_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
 class FreeSlot(Base):
